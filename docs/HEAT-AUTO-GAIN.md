@@ -1,5 +1,7 @@
 # HEAT Auto Gain · CONSOLE LINK 1.3
 
+> Documento histórico de 1.3. HEAT Auto Gain se ha retirado en 1.4; estos datos no describen la versión actual.
+
 El ajuste compara HEAT con su propia entrada en cada Channel, después de Tolerance y Trim. No compara el Channel con la mezcla del Buss. El Buss publica el interruptor, Drive y Tone; no procesa una segunda saturación.
 
 ## Fórmula y tiempos
