@@ -409,6 +409,7 @@ bool ConsoleLinkAudioProcessor::hasDuplicateChannelId() const noexcept
 juce::String ConsoleLinkAudioProcessor::getLinkStatus() const
 {
     if (hasPendingLatencyChange()) return "PDC CHANGE PENDING";
+    if (!effectiveBuss() && enabled(bypassAll)) return "BYPASSED";
     const int g = static_cast<int>(value(vcaGroup)) - 1;
     if (g < 0) return idsFull.load() ? "GROUP FULL / LOCAL" : "LOCAL / NO GROUP";
     if (effectiveBuss()) return hasMasterConflict() ? "CONFLICT" : "LINKED: " + juce::String(getLinkedChannelCount()) + " CH";
@@ -506,6 +507,7 @@ void ConsoleLinkAudioProcessor::updateTargets(bool initialise) noexcept
         }
     }
     if (isBuss && ownedGroup.load(std::memory_order_acquire) != group) bypass = false;
+    if (!isBuss) bypass = bypass || enabled(bypassAll);
     const auto target = [initialise](Smooth& smooth, float v) {
         if (initialise) smooth.setCurrentAndTargetValue(v); else smooth.setTargetValue(v);
     };
@@ -587,7 +589,7 @@ void ConsoleLinkAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, j
     const bool heatLinked = !isBuss && heatGroup >= 0 && globalVca->groupMasterId[heatGroup].load() > 1;
     const float hDrive = heatLinked ? globalVca->groupHeatDrive[heatGroup].load() : 0;
     const float hTone = heatLinked ? globalVca->groupHeatTone[heatGroup].load() : 0;
-    const bool hBypass = !heatLinked || enabled(heatExclude) || globalVca->groupHeatBypass[heatGroup].load();
+    const bool hBypass = !heatLinked || enabled(heatExclude) || enabled(bypassAll) || globalVca->groupHeatBypass[heatGroup].load();
     heat.beginBlock(hDrive, hTone, hBypass);
     auto* left = buffer.getWritePointer(0);
     auto* right = channels > 1 ? buffer.getWritePointer(1) : nullptr;

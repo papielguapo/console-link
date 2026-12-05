@@ -15,21 +15,27 @@ Capturas del editor real con señal de prueba. Mismo tamaño en ambos modos, int
 
 ## Qué hace
 
-- **Channel:** ID determinista, Tolerance, Trim, L/R LINK, polaridad, Delta y bypass exclusivo de HEAT.
-- **Buss:** Tolerance y HEAT Drive/Tone para las pistas del grupo; fila centrada Delta y HEAT Bypass.
+- **Channel:** ID determinista, Tolerance, Trim, L/R LINK, polaridad, Delta, bypass exclusivo de HEAT y BYPASS inferior para toda la instancia.
+- **Buss:** Tolerance y HEAT Drive/Tone para las pistas del grupo; botón de HEAT Bypass centrado, sin Delta en su ventana.
 - **Enlace:** ocho grupos independientes, un Buss propietario por grupo y hasta 32 Channel con IDs exclusivos. Al duplicar se busca un ID libre; un grupo lleno deja la instancia adicional en Off.
-- **FOLLOW:** sigue Tolerance del Buss y oscurece el knob local, conservando el valor efectivo visible. Sin Buss vuelve al ajuste local.
+- **Seguir Tolerance:** disponible con clic derecho en Channel; sigue el Buss y oscurece el knob local, conservando el valor efectivo visible. Sin Buss vuelve al ajuste local.
 - **HEAT BYPASS:** excluye una pista de HEAT. BYPASS ALL actúa sobre CONSOLE LINK en todo el grupo; no controla otros plugins.
 - **Medidores:** picos de muestra L/R, RMS L/R con referencia −18 dBFS, CLIP reiniciable y correlación −1…+1.
 - **Barra HEAT:** actividad residual que se expande desde el centro. No es un porcentaje de THD ni una réplica calibrada del medidor de Pro Tools.
 
 HEAT se procesa en los Channel. Buss publica sus ajustes, sin volver a saturar el Master. Los FL HEAT externos son independientes.
 
+## Interfaz 1.4.1
+
+El botón inferior de Channel es **BYPASS**: retira toda esa instancia (Tolerance, Trim, HEAT y utilidades) con rampa de 5 ms, sin modificar el bypass del grupo ni otras pistas. Funciona también con VCA Off y conserva su estado al guardar. Utiliza el ID de parámetro existente `bypassAll`; en Buss ese mismo parámetro mantiene su función global **BYPASS ALL**.
+
+FOLLOW pasa al menú contextual como **Seguir Tolerance del Buss**, manteniendo los ajustes existentes. El botón pequeño de bypass de HEAT sigue excluyendo únicamente HEAT de la pista. En Buss queda solo **BYPASS** centrado en el panel de utilidades; Delta se mantiene en Channel. Los parámetros antiguos de utilidades se conservan para compatibilidad con estados y automatización.
+
 ## Simplificación 1.4
 
 HEAT Auto Gain se ha retirado: no hay detector RMS de compensación, botón AUTO ni lectura AG en Channel. HEAT utiliza su ganancia nativa y Trim continúa antes de HEAT. Los estados antiguos descartan `heatAutoGain`; una sesión que lo tuviera activado puede recuperar otro nivel de salida.
 
-En Buss, la fila de utilidades muestra únicamente **Δ · BYPASS**, centrados y del mismo tamaño. BYPASS sigue afectando a HEAT de los Channel del grupo. Los botones HPF, Slew, Mono y X-Talk se han retirado; sus parámetros se conservan para compatibilidad con estados y automatización anteriores.
+Los botones HPF, Slew, Mono y X-Talk se han retirado; sus parámetros se conservan para compatibilidad con estados y automatización anteriores. El BYPASS de HEAT en Buss sigue afectando a HEAT de los Channel del grupo.
 
 Los datos de [Auto Gain 1.3](docs/HEAT-AUTO-GAIN.md) y su [validación](docs/VALIDATION-1.3.md) son históricos y no describen la versión 1.4.
 

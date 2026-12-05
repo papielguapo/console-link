@@ -144,6 +144,43 @@ void trimAndBypassRamps()
     check(std::abs(a.getSample(0, 0) - start) < 1e-7f, "BYPASS ALL starts 5 ms ramp");
     check(a.getSample(0, 300) == 0.01f, "BYPASS ALL reaches exact dry in 5 ms");
 }
+void individualChannelBypass()
+{
+    juce::SharedResourcePointer<GlobalVcaState> global;
+    ConsoleLinkAudioProcessor master, channel, peer;
+    set(master, "mode", 1); set(master, "vcaGroup", 6); set(master, "heatDrive", 6); set(master, "heatTone", 2);
+    set(channel, "vcaGroup", 6); set(peer, "vcaGroup", 6);
+    set(channel, "localTrim", 6); set(channel, "phaseInvert", 1); set(channel, "delta", 1);
+    channel.prepareToPlay(48000, 512); peer.prepareToPlay(48000, 512);
+    juce::AudioBuffer<float> a(2, 512), b(2, 512);
+    float dry[2][512]; int sample = 0;
+    const auto fill = [&] {
+        for (int n = 0; n < 512; ++n, ++sample)
+            for (int c = 0; c < 2; ++c)
+            {
+                dry[c][n] = (c == 0 ? 0.1f : 0.05f) * static_cast<float>(std::sin(juce::MathConstants<double>::twoPi * 1000 * sample / 48000));
+                a.setSample(c, n, dry[c][n]); b.setSample(c, n, dry[c][n]);
+            }
+    };
+    for (int block = 0; block < 32; ++block) { fill(); run(channel, a); run(peer, b); }
+    set(channel, "bypassAll", 1); fill(); run(channel, a); run(peer, b);
+    check(std::abs(a.getSample(0, 0) - dry[0][0]) > 1e-4f, "local bypass starts a ramp rather than a hard switch");
+    double peerDifference = 0;
+    for (int c = 0; c < 2; ++c) for (int n = 240; n < 512; ++n)
+    {
+        check(a.getSample(c, n) == dry[c][n], "local bypass reaches exact original dry after 5 ms, including Trim/HEAT/polarity/Delta");
+        peerDifference += std::abs(b.getSample(c, n) - dry[c][n]);
+    }
+    check(peerDifference > 0.01 && peer.getHeatActivity() > 0, "peer Channel continues processing HEAT");
+    check(!global->groupBypass[5].load() && !global->groupHeatBypass[5].load(), "local bypass never publishes group bypass");
+    check(channel.getLinkStatus() == "BYPASSED", "local bypass status visible");
+    juce::MemoryBlock state; channel.getStateInformation(state); set(channel, "bypassAll", 0);
+    channel.setStateInformation(state.getData(), static_cast<int>(state.getSize())); channel.prepareToPlay(48000, 512);
+    fill(); run(channel, a);
+    for (int c = 0; c < 2; ++c) for (int n = 0; n < 512; ++n) check(a.getSample(c, n) == dry[c][n], "saved Channel bypass dry from first sample");
+    set(channel, "vcaGroup", 0); channel.prepareToPlay(48000, 512); fill(); run(channel, a);
+    for (int c = 0; c < 2; ++c) for (int n = 0; n < 512; ++n) check(a.getSample(c, n) == dry[c][n], "individual bypass works with VCA Off");
+}
 void stereoMeterAndResampling()
 {
     ConsoleLinkAudioProcessor p; cleanBuss(p); p.prepareToPlay(48000, 256);
@@ -452,7 +489,7 @@ int main()
     juce::ScopedJuceInitialiser_GUI gui;
     try
     {
-        registration(); stateAndFirstSample(); dspAndRamps(); frequencyAndMeter(); trimAndBypassRamps(); ratesAndThreads(); stereoMeterAndResampling(); groupToleranceSetup(); toleranceABAndLatencyGuard(); stereoWidthAndLevelMatch(); discreteStateRoundTrip(); toleranceZeroClearsFilterMemory(); automaticUniqueIds(); linkedNativeHeat(); fullGroupSetupUndo();
+        registration(); stateAndFirstSample(); dspAndRamps(); frequencyAndMeter(); trimAndBypassRamps(); individualChannelBypass(); ratesAndThreads(); stereoMeterAndResampling(); groupToleranceSetup(); toleranceABAndLatencyGuard(); stereoWidthAndLevelMatch(); discreteStateRoundTrip(); toleranceZeroClearsFilterMemory(); automaticUniqueIds(); linkedNativeHeat(); fullGroupSetupUndo();
         std::cout << "PASS: registration/conflicts/cleanup/DAW bypass; restored sample zero; group ownership; 5 ms ramps; deterministic signatures/LR; Delta/Mono; HPF/crosstalk; RMS/CLIP; mono; 4 rates/32 IDs/3 tolerances/variable blocks; concurrent automation; RC shelves without all-pass; removed gain migration\n";
         return 0;
     }

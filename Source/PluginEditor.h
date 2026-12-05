@@ -52,7 +52,6 @@ private:
     juce::ToggleButton bypassAll { "BYPASS ALL" }, lrLink { "L/R LINK" }, phase { juce::String::charToString(0x00d8) };
     juce::ToggleButton delta { juce::String::charToString(0x0394) };
     juce::TextButton randomise { "RND" };
-    juce::ToggleButton follow { "FOLLOW" };
     juce::TooltipWindow tooltips { this, 700 };
     juce::Label modeLabel, idLabel, groupLabel, trimLabel, toleranceLabel, qualityLabel, globalToleranceLabel, effectiveLabel;
     juce::Label heatDriveLabel, heatToneLabel;
@@ -62,7 +61,7 @@ private:
     std::unique_ptr<ComboAttachment> modeAttachment, idAttachment, groupAttachment, qualityAttachment;
     std::unique_ptr<SliderAttachment> trimAttachment, toleranceAttachment, globalToleranceAttachment;
     std::unique_ptr<SliderAttachment> heatDriveAttachment, heatToneAttachment;
-    std::array<std::unique_ptr<ButtonAttachment>, 7> buttonAttachments;
+    std::array<std::unique_ptr<ButtonAttachment>, 6> buttonAttachments;
     static constexpr int designHeight() noexcept { return 714; }
     juce::String lastStatus;
     bool buss = false;

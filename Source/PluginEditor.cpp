@@ -142,8 +142,8 @@ ConsoleLinkAudioProcessorEditor::ConsoleLinkAudioProcessorEditor(ConsoleLinkAudi
     label(heatDriveLabel, "DRIVE"); label(heatToneLabel, "TONE");
     label(trimLabel, "TRIM");
     label(toleranceLabel, "TOLERANCE"); label(qualityLabel, "RESAMPLING");
-    const std::array<juce::ToggleButton*, 7> buttons { &bypassAll, &lrLink, &phase, &delta, &follow, &heatBypass, &heatExclude };
-    constexpr std::array<const char*, 7> keys { "bypassAll", "lrLink", "phaseInvert", "delta", "followTolerance", "heatBypass", "heatExclude" };
+    const std::array<juce::ToggleButton*, 6> buttons { &bypassAll, &lrLink, &phase, &delta, &heatBypass, &heatExclude };
+    constexpr std::array<const char*, 6> keys { "bypassAll", "lrLink", "phaseInvert", "delta", "heatBypass", "heatExclude" };
     for (size_t i = 0; i < buttons.size(); ++i)
     {
         canvas.addAndMakeVisible(buttons[i]); buttonAttachments[i] = std::make_unique<ButtonAttachment>(processor.apvts, keys[i], *buttons[i]);
@@ -187,9 +187,7 @@ ConsoleLinkAudioProcessorEditor::ConsoleLinkAudioProcessorEditor(ConsoleLinkAudi
     lrLink.setTooltip("ON: misma firma L/R. OFF: semilla R = ID + 32.");
     phase.setTooltip("Invierte la polaridad con rampa de 5 ms.");
     delta.setTooltip("Escucha wet - dry. El dry es la entrada original de esta instancia.");
-    bypassAll.setTooltip("A/B de todas las instancias CONSOLE LINK del grupo. No controla el saturador externo.");
     randomise.setTooltip("Asigna un ID libre en el grupo.");
-    follow.setTooltip("ON sigue Tolerance del Buss. Sin Buss usa el ajuste local. OFF recupera el porcentaje local guardado.");
     globalTolerance.setTooltip("Tolerance global 0-200%. Solo modifica los Channel en FOLLOW no bloqueados. Doble clic: 100%.");
     randomise.setTooltip("Busca un ID diferente y libre dentro del grupo. No cambia si todos estan ocupados.");
     setResizable(true, true); setResizeLimits(118, 240, 900, 2530);
@@ -210,8 +208,12 @@ void ConsoleLinkAudioProcessorEditor::updateMode()
     const auto visible = [](bool show, std::initializer_list<juce::Component*> components) {
         for (auto* component : components) component->setVisible(show);
     };
-    visible(!buss, { &channelId, &idLabel, &randomise, &lrLink, &tolerance, &toleranceLabel, &phase, &follow, &heatExclude });
-    visible(buss, { &bypassAll, &quality, &qualityLabel, &globalTolerance, &globalToleranceLabel, &heatDrive, &heatTone, &heatDriveLabel, &heatToneLabel, &heatBypass });
+    visible(!buss, { &channelId, &idLabel, &randomise, &lrLink, &tolerance, &toleranceLabel, &phase, &delta, &heatExclude });
+    visible(buss, { &quality, &qualityLabel, &globalTolerance, &globalToleranceLabel, &heatDrive, &heatTone, &heatDriveLabel, &heatToneLabel, &heatBypass });
+    bypassAll.setVisible(true);
+    bypassAll.setButtonText(buss ? "BYPASS ALL" : "BYPASS");
+    bypassAll.setTooltip(buss ? "A/B de todas las instancias CONSOLE LINK del grupo. No controla otros plugins."
+        : "Bypass de esta instancia Channel completa: Tolerance, Trim, HEAT y utilidades. Rampa de 5 ms; no afecta a otras pistas.");
     idLabel.setColour(juce::Label::textColourId, orange);
     const bool conflict = buss && processor.hasMasterConflict();
     bypassAll.setEnabled(!conflict);
@@ -229,7 +231,7 @@ void ConsoleLinkAudioProcessorEditor::timerCallback()
     const bool frozen = processor.apvts.getRawParameterValue("channelLock")->load() > 0.5f;
     const bool remote = processor.isFollowingTolerance();
     tolerance.setEnabled(!frozen && !remote);
-    follow.setEnabled(!frozen); randomise.setEnabled(!frozen); channelId.setEnabled(!frozen); lrLink.setEnabled(!frozen);
+    randomise.setEnabled(!frozen); channelId.setEnabled(!frozen); lrLink.setEnabled(!frozen);
     tolerance.getProperties().set("effectiveValue", processor.getEffectiveTolerance());
     tolerance.getProperties().set("remote", remote || frozen);
     tolerance.repaint(); // Follow the effective Buss value even while locally disabled.
@@ -286,6 +288,7 @@ void ConsoleLinkAudioProcessorEditor::showSetupMenu()
     if (!buss)
     {
         menu.addItem(15, "Bloquear pista / congelar Tolerance", true, locked);
+        menu.addItem(16, "Seguir Tolerance del Buss", !locked, processor.apvts.getRawParameterValue("followTolerance")->load() > 0.5f);
         menu.addSectionHeader("DIFERENCIA L/R");
         for (int i = 0; i < 4; ++i)
         {
@@ -319,6 +322,7 @@ void ConsoleLinkAudioProcessorEditor::showSetupMenu()
         }
         if (action == 13) safe->setParameter("toleranceBypass", safe->processor.apvts.getRawParameterValue("toleranceBypass")->load() > 0.5f ? 0.0f : 1.0f);
         if (action == 15) safe->setParameter("channelLock", safe->processor.apvts.getRawParameterValue("channelLock")->load() > 0.5f ? 0.0f : 1.0f);
+        if (action == 16) safe->setParameter("followTolerance", safe->processor.apvts.getRawParameterValue("followTolerance")->load() > 0.5f ? 0.0f : 1.0f);
         if (action == 14) safe->setParameter("autoLevel", safe->processor.apvts.getRawParameterValue("autoLevel")->load() > 0.5f ? 0.0f : 1.0f);
         if (action >= 20 && action <= 23) { constexpr float amounts[] {0, 25, 50, 100}; safe->setParameter("stereoDifference", amounts[action - 20]); }
         safe->timerCallback();
@@ -380,7 +384,7 @@ void ConsoleLinkAudioProcessorEditor::resized()
     heatExclude.setButtonText("BYPASS");
     meter.setBounds(14, 512, 232, 108);
     effectiveLabel.setBounds(27, 352, 88, 20);
-    follow.setBounds(14, 656, 232, 26);
+    bypassAll.setBounds(14, 656, 232, 26);
     heatMeter.setBounds(22, 416, 216, 14);
     if (buss)
     {
@@ -390,7 +394,7 @@ void ConsoleLinkAudioProcessorEditor::resized()
         globalToleranceLabel.setBounds(22, 96, 216, 19);
         globalToleranceLabel.setFont(font(12, true));
         globalTolerance.setBounds(78, 118, 104, 114);
-        delta.setBounds(56, 463, buttonWidth, buttonHeight); heatBypass.setBounds(132, 463, buttonWidth, buttonHeight);
+        heatBypass.setBounds(94, 463, buttonWidth, buttonHeight);
         bypassAll.setBounds(14, 656, 232, 26);
     }
 }
