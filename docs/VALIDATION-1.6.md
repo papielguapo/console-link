@@ -6,7 +6,7 @@ La compilación local termina sin warnings. La regresión DSP pasa: incluye bypa
 
 ## Medición local de coste
 
-48 kHz, bloques de 256 muestras, una instancia Channel en Native, HEAT neutro, cinco pasadas de 32 segundos virtuales. Se mide el tiempo del callback; se excluyen la preparación de entrada y la lectura de la cola por la UI. Medianas del porcentaje de un núcleo respecto al tiempo de audio:
+Intel Core i7-9750H (2,60 GHz), Windows; 48 kHz, bloques de 256 muestras, una instancia Channel en Native, HEAT neutro, cinco pasadas de 32 segundos virtuales. Se mide el tiempo del callback; se excluyen la preparación de entrada y la lectura de la cola por la UI. Medianas del porcentaje de un núcleo respecto al tiempo de audio:
 
 | Estado | Presupuesto de un núcleo |
 |---|---:|
@@ -20,3 +20,11 @@ No es el porcentaje de CPU que muestra un DAW ni una garantía para otras máqui
 Dibujo aislado del estereoscopio en imagen software, tres pasadas de 250 frames, con marcas activas comprobadas mediante píxeles: mediana 0,158 ms/frame a escala 1x y 0,198 ms/frame a 2x. A 30 Hz equivalen aproximadamente a 0,474 % y 0,594 % de un núcleo, respectivamente, en el hilo de interfaz. No incluyen el editor completo ni el compositor del DAW. Sin ventana no se dibuja ni captura el estereoscopio.
 
 Datos: [audio](validation/scope-audio-1.6.csv), [dibujo](validation/scope-ui-1.6.csv).
+
+## Validación del binario distribuido
+
+Pluginval 1.0.4 y 2.0.0-beta3: strictness 10, semilla 123456, SUCCESS y código 0, pruebas de interfaz activas, ninguna desactivada manualmente. Beta con rtcheck activado y validador VST3 integrado código 0. No demuestra compatibilidad universal ni calidad sonora.
+
+SHA256 del DLL: `CFD7E10FF934718DF56FAF18A4AA4F02F27074428708773B69F9EDA6166C2911`.
+Fuente: `43744c908b970ada05e320e3f59a1ea9bbe8b1c6`.
+[Compilación Windows independiente y regresión DSP: SUCCESS](https://github.com/papielguapo/console-link/actions/runs/47559306205).

@@ -32,6 +32,8 @@ El pequeño estereoscopio semicircular encima del fader muestra la imagen estér
 
 Después de la rampa de 5 ms, BYPASS omite filtros, HEAT y ganancias. Con el editor cerrado también deja descansar los medidores. No equivale a cero CPU absoluto: el host sigue llamando al plugin y se mantiene la comunicación de grupo. En Native el audio pasa directamente; con FL Resampling activo se conserva el retardo declarado de 553 muestras. Al reactivar se limpia el historial DSP y se rellena el resampler detrás de la señal seca antes de volver a mezclar.
 
+Mediciones y límites: [validación 1.6](docs/VALIDATION-1.6.md).
+
 ## Franja de salida 1.5
 
 El knob antes llamado Trim pasa a **PREAMP**, con rango de -24 a +24 dB y paso de 0,1 dB, y mantiene su posición antes de HEAT (`localTrim`, ID conservado). Los valores guardados en dB se conservan; las automatizaciones normalizadas antiguas pueden requerir ajuste al ampliar el rango. El nuevo fader **TRIM** (`postTrim`, ±12 dB, paso 0,1 dB, defecto 0 dB) ajusta la salida después de HEAT en Channel y después del procesamiento/resampling en Buss. Usa una rampa de 18 ms, sin latencia añadida. Doble clic: 0 dB; Shift/Ctrl: ajuste fino.
