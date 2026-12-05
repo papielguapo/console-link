@@ -1,6 +1,76 @@
 #include "PluginEditor.h"
 #include "PersonalSignature.h"
 using namespace consoleSkin;
+void ConsoleLinkAudioProcessorEditor::StereoScope::resized()
+{
+    if (getWidth() <= 0 || getHeight() <= 0) return;
+    grid = juce::Image(juce::Image::ARGB, getWidth() * 2, getHeight() * 2, true, juce::SoftwareImageType());
+    juce::Graphics g(grid); g.addTransform(juce::AffineTransform::scale(2.0f));
+    // Opaque cached backdrop lets JUCE repaint this widget without redrawing the rack underneath.
+    metalPanel(g, {-static_cast<float>(getX()), -static_cast<float>(getY()), static_cast<float>(designWidth()), static_cast<float>(designHeight())});
+    const float w = static_cast<float>(getWidth()), h = static_cast<float>(getHeight());
+    const float cx = w * 0.5f, base = h - 9, radius = juce::jmin(w * 0.5f - 7, h - 22);
+    juce::Path half;
+    half.addCentredArc(cx, base, radius, radius, 0, -juce::MathConstants<float>::halfPi, juce::MathConstants<float>::halfPi, true);
+    half.closeSubPath(); g.setColour(recess.withAlpha(0.9f)); g.fillPath(half);
+    g.setColour(edge.withAlpha(0.65f)); g.strokePath(half, juce::PathStrokeType(0.7f));
+    juce::Path inner;
+    inner.addCentredArc(cx, base, radius * 0.5f, radius * 0.5f, 0, -juce::MathConstants<float>::halfPi, juce::MathConstants<float>::halfPi, true);
+    g.setColour(muted.withAlpha(0.17f)); g.strokePath(inner, juce::PathStrokeType(0.5f));
+    for (float angle : {-juce::MathConstants<float>::pi * 0.25f, 0.0f, juce::MathConstants<float>::pi * 0.25f})
+    {
+        g.setColour(angle == 0 ? orange.withAlpha(0.25f) : muted.withAlpha(0.2f));
+        g.drawLine(cx, base, cx + std::sin(angle) * radius, base - std::cos(angle) * radius, 0.5f);
+    }
+    g.setFont(font(7, true)); g.setColour(muted);
+    g.drawText("STEREO", 0, 0, getWidth(), 10, juce::Justification::centred);
+    g.drawText("L", juce::roundToInt(cx - radius) - 4, getHeight() - 8, 8, 8, juce::Justification::centred);
+    g.drawText("M", juce::roundToInt(cx) - 5, getHeight() - 8, 10, 8, juce::Justification::centred);
+    g.drawText("R", juce::roundToInt(cx + radius) - 4, getHeight() - 8, 8, 8, juce::Justification::centred);
+}
+void ConsoleLinkAudioProcessorEditor::StereoScope::paint(juce::Graphics& g)
+{
+    if (grid.isValid()) g.drawImage(grid, getLocalBounds().toFloat());
+    const int count = processor.readScopeFrame(frame);
+    if (count > 0)
+    {
+        lastFrame = juce::Time::getMillisecondCounter();
+        double peakSquared = 0;
+        for (int i = 0; i < count; ++i)
+        {
+            const auto& p = frame[static_cast<size_t>(i)];
+            const double m = 0.5 * p.left + 0.5 * p.right;
+            const double s = 0.5 * p.right - 0.5 * p.left;
+            peakSquared = juce::jmax(peakSquared, m * m + s * s);
+        }
+        const float peak = static_cast<float>(std::sqrt(peakSquared));
+        envelope = juce::jmax(0.001f, juce::jmax(peak, envelope * 0.9f));
+        const float w = static_cast<float>(getWidth()), h = static_cast<float>(getHeight());
+        const float cx = w * 0.5f, base = h - 9, radius = juce::jmin(w * 0.5f - 7, h - 22);
+        const float zoom = radius * 0.92f / envelope;
+        trace.clear();
+        const int displayStep = juce::jmax(1, (count + 127) / 128);
+        for (int i = 0; i < count; i += displayStep)
+        {
+            const auto& p = frame[static_cast<size_t>(i)];
+            float m = 0.5f * p.left + 0.5f * p.right, s = 0.5f * p.right - 0.5f * p.left;
+            // Fold both coordinates together: L-only stays left, R-only stays right.
+            if (m < 0) { m = -m; s = -s; }
+            const float x = cx + juce::jlimit(-radius, radius, s * zoom);
+            const float y = base - juce::jlimit(0.0f, radius, m * zoom);
+            // Separate short marks avoid inventing lines between unrelated sampled instants.
+            trace.startNewSubPath(x - 0.1f, y); trace.lineTo(x + 0.1f, y);
+        }
+        opacity = juce::jlimit(0.0f, 0.8f, peak * 8000);
+    }
+    else if (juce::Time::getMillisecondCounter() - lastFrame > processor.getMeterIdleThresholdMs()) opacity *= 0.8f;
+    if (opacity > 0.01f)
+    {
+        const auto colour = processor.getStereoCorrelation() < -0.05f ? juce::Colour(0xffe89065) : orange;
+        g.setColour(colour.withAlpha(opacity));
+        g.strokePath(trace, juce::PathStrokeType(0.75f, juce::PathStrokeType::curved, juce::PathStrokeType::rounded));
+    }
+}
 void ConsoleLinkAudioProcessorEditor::OutputLevelMeter::tick()
 {
     const auto now = juce::Time::getMillisecondCounter();
@@ -128,7 +198,7 @@ void ConsoleLinkAudioProcessorEditor::OutputMeter::tick()
     repaint();
 }
 ConsoleLinkAudioProcessorEditor::ConsoleLinkAudioProcessorEditor(ConsoleLinkAudioProcessor& p)
-    : AudioProcessorEditor(&p), meter(p), outputMeter(p), processor(p)
+    : AudioProcessorEditor(&p), meter(p), outputMeter(p), stereoScope(p), processor(p)
 {
     const int savedWidth = processor.getEditorWidth();
     setLookAndFeel(&look);
@@ -168,8 +238,8 @@ ConsoleLinkAudioProcessorEditor::ConsoleLinkAudioProcessorEditor(ConsoleLinkAudi
     label(heatDriveLabel, "DRIVE"); label(heatToneLabel, "TONE");
     label(trimLabel, "PREAMP");
     label(toleranceLabel, "TOLERANCE"); label(qualityLabel, "RESAMPLING");
-    const std::array<juce::ToggleButton*, 6> buttons { &bypassAll, &lrLink, &phase, &delta, &heatBypass, &heatExclude };
-    constexpr std::array<const char*, 6> keys { "bypassAll", "lrLink", "phaseInvert", "delta", "heatBypass", "heatExclude" };
+    const std::array<juce::ToggleButton*, 7> buttons { &bypassAll, &lrLink, &phase, &delta, &heatBypass, &heatExclude, &follow };
+    constexpr std::array<const char*, 7> keys { "bypassAll", "lrLink", "phaseInvert", "delta", "heatBypass", "heatExclude", "followTolerance" };
     for (size_t i = 0; i < buttons.size(); ++i)
     {
         canvas.addAndMakeVisible(buttons[i]); buttonAttachments[i] = std::make_unique<ButtonAttachment>(processor.apvts, keys[i], *buttons[i]);
@@ -202,6 +272,8 @@ ConsoleLinkAudioProcessorEditor::ConsoleLinkAudioProcessorEditor(ConsoleLinkAudi
     outputTrim.setVelocityModeParameters(0.35, 1, 0, true, static_cast<juce::ModifierKeys::Flags>(juce::ModifierKeys::shiftModifier | juce::ModifierKeys::ctrlModifier));
     outputTrim.setTooltip("Ganancia de salida despues del procesamiento, +/-12 dB. No cambia el empuje hacia HEAT. Doble clic: 0 dB; Shift/Ctrl: ajuste fino.");
     canvas.addAndMakeVisible(outputTrim); canvas.addAndMakeVisible(outputMeter);
+    canvas.addAndMakeVisible(stereoScope); stereoScope.setComponentID("stereoScope");
+    stereoScope.setTooltip("Estereoscopio post-fader: centro vertical = mono; apertura = estereo; horizontal/tono rojizo = contrafase. Zoom visual automatico, no nivel absoluto. Correlacion numerica a frecuencia completa.");
     outputMeter.setTooltip("Picos de muestra L/R de salida despues de TRIM. Marca 0 dBFS y tramo rojo por encima de 0.");
     heatMeter.setTooltip("Actividad HEAT: residual sin ganancia limpia ni DC, escala logaritmica. Tono/fase tambien pueden contribuir. No es THD.");
     heatExclude.setTooltip("Excluye solo HEAT de esta pista; mantiene VCA, Tolerance y utilidades.");
@@ -226,6 +298,7 @@ ConsoleLinkAudioProcessorEditor::ConsoleLinkAudioProcessorEditor(ConsoleLinkAudi
     phase.setTooltip("Invierte la polaridad con rampa de 5 ms.");
     delta.setTooltip("Escucha wet - dry. El dry es la entrada original de esta instancia.");
     randomise.setTooltip("Asigna un ID libre en el grupo.");
+    follow.setTooltip("Sigue Tolerance del Buss. Sin Buss usa el ajuste local. Al apagarlo recupera el porcentaje local guardado.");
     globalTolerance.setTooltip("Tolerance global 0-200%. Solo modifica los Channel en FOLLOW no bloqueados. Doble clic: 100%.");
     randomise.setTooltip("Busca un ID diferente y libre dentro del grupo. No cambia si todos estan ocupados.");
     setResizable(true, true); setResizeLimits(164, 240, 1100, 2530);
@@ -246,7 +319,7 @@ void ConsoleLinkAudioProcessorEditor::updateMode()
     const auto visible = [](bool show, std::initializer_list<juce::Component*> components) {
         for (auto* component : components) component->setVisible(show);
     };
-    visible(!buss, { &channelId, &idLabel, &randomise, &lrLink, &tolerance, &toleranceLabel, &phase, &delta, &heatExclude });
+    visible(!buss, { &channelId, &idLabel, &randomise, &lrLink, &follow, &tolerance, &toleranceLabel, &phase, &delta, &heatExclude });
     visible(buss, { &quality, &qualityLabel, &globalTolerance, &globalToleranceLabel, &heatDrive, &heatTone, &heatDriveLabel, &heatToneLabel, &heatBypass });
     bypassAll.setVisible(true);
     bypassAll.setButtonText("BYPASS");
@@ -263,6 +336,7 @@ void ConsoleLinkAudioProcessorEditor::updateMode()
 void ConsoleLinkAudioProcessorEditor::timerCallback()
 {
     useSoftwareRenderer();
+    stereoScope.setCaptureActive(isShowing()); stereoScope.repaint();
     if (buss != (processor.apvts.getRawParameterValue("mode")->load() > 0.5f)) updateMode();
     const bool conflict = buss && processor.hasMasterConflict();
     bypassAll.setEnabled(!conflict);
@@ -270,6 +344,7 @@ void ConsoleLinkAudioProcessorEditor::timerCallback()
     const bool remote = processor.isFollowingTolerance();
     tolerance.setEnabled(!frozen && !remote);
     randomise.setEnabled(!frozen); channelId.setEnabled(!frozen); lrLink.setEnabled(!frozen);
+    follow.setEnabled(!frozen);
     tolerance.getProperties().set("effectiveValue", processor.getEffectiveTolerance());
     tolerance.getProperties().set("remote", remote || frozen);
     tolerance.repaint(); // Follow the effective Buss value even while locally disabled.
@@ -415,17 +490,18 @@ void ConsoleLinkAudioProcessorEditor::resized()
     modeLabel.setVisible(false); groupLabel.setVisible(false);
     mode.setBounds(16, 47, 111, 23); group.setBounds(173, 47, 71, 23);
     constexpr int buttonWidth = 72, buttonHeight = 24;
-    idLabel.setBounds(18, 104, 125, 17); channelId.setBounds(22, 127, 110, 81); randomise.setBounds(156, 135, buttonWidth, buttonHeight);
-    lrLink.setBounds(156, 184, buttonWidth, buttonHeight);
+    idLabel.setBounds(18, 104, 125, 17); channelId.setBounds(22, 127, 110, 81); randomise.setBounds(156, 128, buttonWidth, buttonHeight);
+    lrLink.setBounds(156, 156, buttonWidth, buttonHeight); follow.setBounds(156, 184, buttonWidth, buttonHeight);
     toleranceLabel.setBounds(18, 234, 106, 19); trimLabel.setBounds(136, 234, 106, 19);
     tolerance.setBounds(19, 258, 104, 114); trim.setBounds(137, 258, 104, 114);
     phase.setBounds(18, 463, buttonWidth, buttonHeight); delta.setBounds(94, 463, buttonWidth, buttonHeight); heatExclude.setBounds(170, 463, buttonWidth, buttonHeight);
     heatExclude.setButtonText("BYPASS");
     meter.setBounds(14, 512, 232, 90);
     effectiveLabel.setBounds(27, 352, 88, 20);
-    bypassAll.setBounds(276, 78, 64, 64);
-    outputTrimLabel.setBounds(264, 148, 52, 20); outputTrim.setBounds(262, 174, 56, 488);
-    outputMeterLabel.setBounds(320, 148, 34, 20); outputMeter.setBounds(320, 174, 34, 488);
+    bypassAll.setBounds(276, 628, 64, 64);
+    outputTrimLabel.setBounds(264, 92, 52, 20); outputTrim.setBounds(262, 118, 56, 488);
+    outputMeterLabel.setBounds(320, 92, 34, 20); outputMeter.setBounds(320, 118, 34, 488);
+    stereoScope.setBounds(264, 18, 88, 64);
     heatMeter.setBounds(22, 416, 216, 14);
     if (buss)
     {

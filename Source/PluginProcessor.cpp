@@ -508,7 +508,7 @@ void ConsoleLinkAudioProcessor::updateTargets(bool initialise) noexcept
         }
     }
     if (isBuss && ownedGroup.load(std::memory_order_acquire) != group) bypass = false;
-    if (!isBuss) bypass = bypass || enabled(bypassAll);
+    bypass = bypass || enabled(bypassAll);
     const auto target = [initialise](Smooth& smooth, float v) {
         if (initialise) smooth.setCurrentAndTargetValue(v); else smooth.setTargetValue(v);
     };
@@ -527,6 +527,8 @@ void ConsoleLinkAudioProcessor::updateTargets(bool initialise) noexcept
 void ConsoleLinkAudioProcessor::prepareToPlay(double sampleRate, int nominalBlockSize)
 {
     const double sr = juce::jmax(1.0, sampleRate);
+    scopeBaseStride = juce::jmax(1, static_cast<int>(sr / 6000.0)); scopeCountdown = 0;
+    dspSleeping = bypassMetersDormant = false; warmupSamples = 0;
     heat.prepare(sr); heatActivity.store(0);
     transportRunning.store(false); updateLatency(); maximumBlockMs.store(static_cast<float>(1000.0 * nominalBlockSize / sr));
     if (sr != preparedSampleRate) { preparedSampleRate = sr; makeSignatures(sr); }
@@ -587,6 +589,24 @@ void ConsoleLinkAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, j
     }
     updateTargets(firstBlock);
     firstBlock = false;
+    if (!wetMix.isSmoothing() && wetMix.getCurrentValue() == 0)
+    {
+        dspSleeping = true; warmupSamples = 0; heatActivity.store(0);
+        const int count = buffer.getNumSamples();
+        for (auto* smooth : { &trimGain, &outputGain, &polarity, &monoMix, &deltaMix, &hpfMix, &slewMix, &crossMix, &signatureMix, &toleranceMix, &matchMix, &matchGain }) smooth->skip(count);
+        // Optional resampling must retain the host's PDC even while bypassed.
+        if (resampling)
+            for (int n = 0; n < count; ++n)
+            {
+                for (int c = 0; c < channels; ++c) buffer.setSample(c, n, delayDry(c, buffer.getSample(c, n)));
+                dryPosition = (dryPosition + 1) % FLResamplingEngine::latency;
+            }
+        updateBypassedMeters(buffer, channels);
+        return;
+    }
+    if (dspSleeping) wakeDsp(resampling);
+    if (!resampling || wetMix.getTargetValue() == 0) warmupSamples = 0;
+    bypassMetersDormant = false;
     const int heatGroup = juce::jlimit(0, 8, static_cast<int>(value(vcaGroup))) - 1;
     const bool heatLinked = !isBuss && heatGroup >= 0 && globalVca->groupMasterId[heatGroup].load() > 1;
     const float hDrive = heatLinked ? globalVca->groupHeatDrive[heatGroup].load() : 0;
@@ -631,7 +651,8 @@ void ConsoleLinkAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, j
         float wet[2] {};
         if (!isBuss) heat.beginSample();
         const float gain = trimGain.getNextValue(), post = outputGain.getNextValue();
-        const float mix = wetMix.getNextValue(), sign = polarity.getNextValue(), mon = monoMix.getNextValue();
+        const float mix = warmupSamples > 0 ? (--warmupSamples, 0.0f) : wetMix.getNextValue();
+        const float sign = polarity.getNextValue(), mon = monoMix.getNextValue();
         const float difference = deltaMix.getNextValue(), hp = hpfMix.getNextValue();
         const float sl = slewMix.getNextValue(), cr = crossMix.getNextValue(), sig = signatureMix.getNextValue();
         const float tol = toleranceMix.getNextValue(), matching = matchMix.getNextValue(), correction = matchGain.getNextValue();
@@ -701,6 +722,7 @@ void ConsoleLinkAudioProcessor::processBlockBypassed(juce::AudioBuffer<float>& b
     if (auto* playhead = getPlayHead()) if (auto position = playhead->getPosition()) playing = position->getIsPlaying();
     transportRunning.store(playing); updateLatency();
     heatActivity.store(0);
+    dspSleeping = true; warmupSamples = 0;
     hostBypassed.store(true, std::memory_order_release); syncVca(); clearExtraOutputs(buffer);
     const int channels = juce::jmin(2, juce::jmin(getTotalNumInputChannels(), buffer.getNumChannels()));
     const int quality = getEffectiveQuality();
@@ -712,12 +734,41 @@ void ConsoleLinkAudioProcessor::processBlockBypassed(juce::AudioBuffer<float>& b
             for (int c = 0; c < channels; ++c)
             {
                 const float input = buffer.getSample(c, n);
-                (void) resampler.process(c, input, quality - 1);
                 buffer.setSample(c, n, delayDry(c, input));
             }
             dryPosition = (dryPosition + 1) % FLResamplingEngine::latency;
         }
-    if (channels > 0) updateOutputMeter(buffer, channels);
+    if (channels > 0) updateBypassedMeters(buffer, channels);
+}
+void ConsoleLinkAudioProcessor::wakeDsp(bool resampling) noexcept
+{
+    for (auto& lane : lanes)
+    {
+        lane.dc.x1 = lane.dc.y1 = lane.sub.x1 = lane.sub.y1 = lane.cross.x1 = lane.cross.y1 = 0;
+        lane.low = lane.high = 0;
+    }
+    for (auto* bank : { &voices, &previousVoices }) for (auto& voice : *bank)
+        voice.low.x1 = voice.low.y1 = voice.high.x1 = voice.high.y1 = 0;
+    heat.prepare(juce::jmax(1.0, preparedSampleRate));
+    matchReference = matchProcessed = 0; matchGain.setCurrentAndTargetValue(1);
+    if (resampling) { resampler.reset(); warmupSamples = 2048; }
+    else warmupSamples = 0;
+    dspSleeping = false;
+}
+void ConsoleLinkAudioProcessor::updateBypassedMeters(const juce::AudioBuffer<float>& buffer, int channels) noexcept
+{
+    if (scopeViewers.load(std::memory_order_relaxed) > 0)
+    {
+        bypassMetersDormant = false; updateOutputMeter(buffer, channels);
+    }
+    else if (!bypassMetersDormant)
+    {
+        bypassMetersDormant = true;
+        meterEnergy.fill(0); correlationL = correlationR = correlationCross = 0;
+        for (auto& meter : meterRms) meter.store(0);
+        for (auto& meter : meterPeak) meter.store(0);
+        meterCorrelation.store(1); meterSequence.fetch_add(1);
+    }
 }
 void ConsoleLinkAudioProcessor::updateOutputMeter(const juce::AudioBuffer<float>& buffer, int channels) noexcept
 {
@@ -749,7 +800,50 @@ void ConsoleLinkAudioProcessor::updateOutputMeter(const juce::AudioBuffer<float>
     meterPeak[0].store(peakL); meterPeak[1].store(peakR);
     if (clipL) meterClip[0].store(true);
     if (clipR) meterClip[1].store(true);
-    lastAudioTick.store(juce::Time::getMillisecondCounter()); meterSequence.fetch_add(1);
+    const auto now = juce::Time::getMillisecondCounter();
+    lastAudioTick.store(now); meterSequence.fetch_add(1);
+    if (scopeViewers.load(std::memory_order_relaxed) > 0) captureScope(buffer, channels, now);
+}
+void ConsoleLinkAudioProcessor::captureScope(const juce::AudioBuffer<float>& buffer, int channels, uint32_t timestamp) noexcept
+{
+    const int count = buffer.getNumSamples();
+    if (count <= 0) return;
+    if (scopeCountdown >= count) { scopeCountdown -= count; return; }
+    const int stride = juce::jmax(scopeBaseStride, 1 + (count - 1) / 256);
+    const int start = scopeCountdown;
+    const int wanted = 1 + (count - 1 - start) / stride;
+    scopeCountdown = stride - 1 - ((count - 1 - start) % stride);
+    int a = 0, na = 0, b = 0, nb = 0;
+    scopeFifo.prepareToWrite(wanted, a, na, b, nb);
+    const int written = na + nb;
+    if (written == 0) return; // Drop display data rather than waiting on the UI.
+    const auto* l = buffer.getReadPointer(0);
+    const auto* r = buffer.getReadPointer(channels > 1 ? 1 : 0);
+    for (int i = 0; i < written; ++i)
+    {
+        // Jitter display sampling to avoid a fixed stride repeatedly hitting waveform zeroes.
+        scopeRandom ^= scopeRandom << 13; scopeRandom ^= scopeRandom >> 17; scopeRandom ^= scopeRandom << 5;
+        const int offset = static_cast<int>(scopeRandom % static_cast<uint32_t>(stride));
+        const int base = start + (wanted - written + i) * stride;
+        const int index = base + juce::jmin(offset, count - 1 - base);
+        auto& point = scopeBuffer[static_cast<size_t>(i < na ? a + i : b + i - na)];
+        point.left = std::isfinite(l[index]) ? l[index] : 0;
+        point.right = std::isfinite(r[index]) ? r[index] : 0;
+    }
+    scopeFifo.finishedWrite(written); scopeLastTick.store(timestamp, std::memory_order_release);
+}
+int ConsoleLinkAudioProcessor::readScopeFrame(ScopeFrame& frame) noexcept
+{
+    // Normally all consumers are on the message thread. This also protects unusual multiple-editor hosts.
+    if (scopeReadGuard.test_and_set(std::memory_order_acquire)) return 0;
+    int a = 0, na = 0, b = 0, nb = 0;
+    scopeFifo.prepareToRead(scopeFifo.getNumReady(), a, na, b, nb);
+    const int total = na + nb, skip = juce::jmax(0, total - static_cast<int>(frame.size()));
+    for (int i = skip; i < total; ++i)
+        frame[static_cast<size_t>(i - skip)] = scopeBuffer[static_cast<size_t>(i < na ? a + i : b + i - na)];
+    scopeFifo.finishedRead(total);
+    scopeReadGuard.clear(std::memory_order_release);
+    return juce::Time::getMillisecondCounter() - scopeLastTick.load(std::memory_order_acquire) > getMeterIdleThresholdMs() ? 0 : total - skip;
 }
 float ConsoleLinkAudioProcessor::getOutputRmsDb() const noexcept
 {

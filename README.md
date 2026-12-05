@@ -17,14 +17,20 @@ Capturas del editor real con señal de prueba. Mismo tamaño en ambos modos, int
 
 - **Channel:** ID determinista, Tolerance, PREAMP antes de HEAT, L/R LINK, polaridad, Delta y bypass exclusivo de HEAT.
 - **Buss:** Tolerance y HEAT Drive/Tone para las pistas del grupo; HEAT BYPASS del ancho de tres botones, sin Delta en su ventana.
-- **Franja derecha, ambos modos:** TRIM de salida con fader, bypass cuadrado encima y medidor de pico L/R al lado.
+- **Franja derecha, ambos modos:** TRIM de salida con fader, bypass cuadrado debajo y medidor de pico L/R al lado.
 - **Enlace:** ocho grupos independientes, un Buss propietario por grupo y hasta 32 Channel con IDs exclusivos. Al duplicar se busca un ID libre; un grupo lleno deja la instancia adicional en Off.
-- **Seguir Tolerance:** disponible con clic derecho en Channel; sigue el Buss y oscurece el knob local, conservando el valor efectivo visible. Sin Buss vuelve al ajuste local.
+- **Seguir Tolerance:** botón FOLLOW junto a RND y L/R LINK en Channel, también disponible con clic derecho; sigue el Buss y oscurece el knob local, conservando el valor efectivo visible. Sin Buss vuelve al ajuste local.
 - **HEAT BYPASS:** excluye una pista de HEAT. BYPASS ALL actúa sobre CONSOLE LINK en todo el grupo; no controla otros plugins.
 - **Medidores post-fader:** picos de muestra L/R verticales con marca 0 dBFS y zona roja por encima de 0; bloque horizontal solo RMS L/R con referencia −18 dBFS y correlación −1…+1.
 - **Barra HEAT:** actividad residual que se expande desde el centro. No es un porcentaje de THD ni una réplica calibrada del medidor de Pro Tools.
 
 HEAT se procesa en los Channel. Buss publica sus ajustes, sin volver a saturar el Master. Los FL HEAT externos son independientes.
+
+## Estereoscopio y bypass 1.6
+
+El pequeño estereoscopio semicircular encima del fader muestra la imagen estéreo de la salida final. Usa autoescala visual y hasta 128 marcas a 30 Hz; no cambia el audio ni añade latencia. La captura usa una cola fija sin asignaciones ni esperas y solo se activa con el editor visible. Las muestras para dibujo pueden descartarse cuando la cola se llena.
+
+Después de la rampa de 5 ms, BYPASS omite filtros, HEAT y ganancias. Con el editor cerrado también deja descansar los medidores. No equivale a cero CPU absoluto: el host sigue llamando al plugin y se mantiene la comunicación de grupo. En Native el audio pasa directamente; con FL Resampling activo se conserva el retardo declarado de 553 muestras. Al reactivar se limpia el historial DSP y se rellena el resampler detrás de la señal seca antes de volver a mezclar.
 
 ## Franja de salida 1.5
 
@@ -36,9 +42,9 @@ La franja queda fuera de los paneles existentes, a su derecha. Ambos modos manti
 
 ## Bypass individual y seguimiento
 
-El pulsador cuadrado encima del fader es **BYPASS**: en Channel retira toda esa instancia (Tolerance, PREAMP, HEAT, TRIM y utilidades) con rampa de 5 ms, sin modificar el bypass del grupo ni otras pistas. Funciona también con VCA Off y conserva su estado al guardar. Utiliza el ID de parámetro existente `bypassAll`; en Buss ese mismo pulsador mantiene su función global sobre el grupo. No hay botones de bypass o FOLLOW en la parte inferior.
+El pulsador cuadrado debajo del fader es **BYPASS**: en Channel retira toda esa instancia (Tolerance, PREAMP, HEAT, TRIM y utilidades) con rampa de 5 ms, sin modificar el bypass del grupo ni otras pistas. Funciona también con VCA Off y conserva su estado al guardar. Utiliza el ID de parámetro existente `bypassAll`; en Buss ese mismo pulsador mantiene su función global sobre el grupo. FOLLOW está en el panel Channel ID.
 
-FOLLOW pasa al menú contextual como **Seguir Tolerance del Buss**, manteniendo los ajustes existentes. El botón pequeño de bypass de HEAT sigue excluyendo únicamente HEAT de la pista. En Buss queda **HEAT BYPASS** ancho en el panel de utilidades; Delta se mantiene en Channel. Los parámetros antiguos de utilidades se conservan para compatibilidad con estados y automatización.
+FOLLOW está junto al ID, debajo de RND y L/R LINK; el menú contextual también ofrece **Seguir Tolerance del Buss**, manteniendo los ajustes existentes. El botón pequeño de bypass de HEAT sigue excluyendo únicamente HEAT de la pista. En Buss queda **HEAT BYPASS** ancho en el panel de utilidades; Delta se mantiene en Channel. Los parámetros antiguos de utilidades se conservan para compatibilidad con estados y automatización.
 
 ## Simplificación 1.4
 

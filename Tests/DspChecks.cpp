@@ -3,7 +3,8 @@
 #include <iostream>
 #include <stdexcept>
 #include <thread>
-
+#include <chrono>
+#include <iomanip>
 namespace
 {
 void check(bool result, const char* message) { if (!result) throw std::runtime_error(message); }
@@ -232,6 +233,184 @@ void outputTrimPlacementAndMetering()
     set(buss, "postTrim", 7); buss.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
     check(buss.apvts.getRawParameterValue("postTrim")->load() == 0, "legacy states load output Trim at unity");
     check(buss.getEditorWidth() == 180, "legacy zoom preserves original panel scale with new strip");
+}
+void sleepingBypassAndWake()
+{
+    ConsoleLinkAudioProcessor p; set(p, "localTrim", 24); set(p, "tolerance", 200); p.prepareToPlay(48000, 512);
+    juce::AudioBuffer<float> audio(2, 512);
+    for (int n = 0; n < 512; ++n) { audio.setSample(0, n, 0.3f * static_cast<float>(std::sin(0.13 * n))); audio.setSample(1, n, 0.1f); }
+    run(p, audio); set(p, "bypassAll", 1);
+    for (int block = 0; block < 4; ++block)
+    {
+        for (int n = 0; n < 512; ++n) { audio.setSample(0, n, 0.2f); audio.setSample(1, n, -0.1f); }
+        run(p, audio);
+        if (block > 0) for (int n = 0; n < 512; ++n) check(audio.getSample(0, n) == 0.2f && audio.getSample(1, n) == -0.1f, "sleeping bypass is exact passthrough");
+    }
+    check(p.getOutputRmsDb() == -60 && p.getOutputPeakDb(0) == -60, "closed bypass sleeps meters as well as DSP");
+    set(p, "localTrim", -24); set(p, "postTrim", 12); set(p, "phaseInvert", 1); set(p, "delta", 1);
+    for (int block = 0; block < 20; ++block) { audio.clear(); run(p, audio); }
+    set(p, "bypassAll", 0);
+    for (int block = 0; block < 4; ++block)
+    {
+        audio.clear(); run(p, audio);
+        check(audio.getMagnitude(0, 512) < 1e-6f && audio.getMagnitude(1, 512) < 1e-6f, "wake clears stale filter/HEAT history");
+    }
+    set(p, "bypassAll", 1); p.addScopeViewer();
+    for (int block = 0; block < 2; ++block)
+    {
+        for (int n = 0; n < 512; ++n) { audio.setSample(0, n, 0.2f); audio.setSample(1, n, -0.1f); }
+        run(p, audio); ConsoleLinkAudioProcessor::ScopeFrame frame; const int count = p.readScopeFrame(frame);
+        if (block > 0) for (int i = 0; i < count; ++i) check(frame[static_cast<size_t>(i)].left == 0.2f && frame[static_cast<size_t>(i)].right == -0.1f, "open bypass scope shows actual dry output");
+    }
+    check(p.getOutputRmsDb() > -60, "open bypass meters continue monitoring passthrough"); p.removeScopeViewer();
+
+    ConsoleLinkAudioProcessor buss; cleanBuss(buss); set(buss, "resamplingQuality", 1); set(buss, "postTrim", 6); set(buss, "bypassAll", 1); buss.prepareToPlay(48000, 512);
+    for (int block = 0; block < 20; ++block)
+    {
+        for (int c = 0; c < 2; ++c) for (int n = 0; n < 512; ++n) audio.setSample(c, n, 0.1f);
+        run(buss, audio);
+    }
+    for (int n = 0; n < 512; ++n) check(audio.getSample(0, n) == 0.1f, "Buss bypass works even without a VCA group");
+    check(buss.getLatencySamples() == 553, "sleeping resampling bypass retains PDC"); set(buss, "bypassAll", 0);
+    for (int block = 0; block < 8; ++block)
+    {
+        for (int c = 0; c < 2; ++c) for (int n = 0; n < 512; ++n) audio.setSample(c, n, 0.1f);
+        run(buss, audio);
+        for (int n = 0; n < 512; ++n) check(audio.getSample(0, n) > 0.05f && std::isfinite(audio.getSample(0, n)), "resampling warms behind dry without a silent gap");
+    }
+    check(std::abs(audio.getSample(0, 511) - 0.1f * juce::Decibels::decibelsToGain(6.0f)) < 0.01f, "resampling wet restored after warmup and fade");
+}
+void stereoScopeCapture()
+{
+    ConsoleLinkAudioProcessor p, reference; cleanBuss(p); cleanBuss(reference);
+    set(p, "postTrim", 6); set(reference, "postTrim", 6);
+    p.prepareToPlay(48000, 256); reference.prepareToPlay(48000, 256);
+    juce::AudioBuffer<float> a(2, 256), b(2, 256);
+    ConsoleLinkAudioProcessor::ScopeFrame frame;
+    const auto fill = [&] { for (int n = 0; n < 256; ++n) { a.setSample(0, n, 0.1f); a.setSample(1, n, -0.05f); b.setSample(0, n, 0.1f); b.setSample(1, n, -0.05f); } };
+    fill(); run(p, a); run(reference, b);
+    check(p.readScopeFrame(frame) == 0, "scope capture disabled without an editor/viewer");
+    p.addScopeViewer(); fill(); run(p, a); run(reference, b);
+    for (int c = 0; c < 2; ++c) for (int n = 0; n < 256; ++n) check(a.getSample(c, n) == b.getSample(c, n), "scope is observational and never changes audio");
+    const int count = p.readScopeFrame(frame);
+    check(count > 0 && count <= 256, "bounded stereo scope frame");
+    const float gain = juce::Decibels::decibelsToGain(6.0f);
+    for (int i = 0; i < count; ++i)
+    {
+        check(std::abs(frame[static_cast<size_t>(i)].left - gain * 0.1f) < 1e-7f, "scope L is captured after output fader");
+        check(std::abs(frame[static_cast<size_t>(i)].right + gain * 0.05f) < 1e-7f, "scope R remains independent and preserves sign");
+    }
+    juce::MidiBuffer midi; fill(); p.processBlockBypassed(a, midi);
+    const int bypassed = p.readScopeFrame(frame);
+    check(bypassed > 0, "scope also observes host-bypassed actual output");
+    for (int i = 0; i < bypassed; ++i)
+        check(frame[static_cast<size_t>(i)].left == 0.1f && frame[static_cast<size_t>(i)].right == -0.05f, "host bypass scope reports dry, not pre-bypass processing");
+    for (int block = 0; block < 40; ++block) { fill(); run(p, a); }
+    check(p.readScopeFrame(frame) <= 256, "slow UI/full FIFO drops display data without waiting");
+    p.removeScopeViewer(); (void) p.readScopeFrame(frame); fill(); run(p, a);
+    check(p.readScopeFrame(frame) == 0, "scope stops collecting when viewer closes");
+
+    ConsoleLinkAudioProcessor mono; cleanBuss(mono);
+    auto layout = mono.getBusesLayout(); layout.inputBuses.set(0, juce::AudioChannelSet::mono()); layout.outputBuses.set(0, juce::AudioChannelSet::mono());
+    check(mono.setBusesLayout(layout), "mono scope layout"); mono.prepareToPlay(96000, 16384); mono.addScopeViewer();
+    juce::AudioBuffer<float> single(1, 16384);
+    for (int n = 0; n < single.getNumSamples(); ++n) single.setSample(0, n, 0.1f * static_cast<float>(std::sin(0.13 * n)));
+    run(mono, single); const int monoCount = mono.readScopeFrame(frame);
+    check(monoCount > 0 && monoCount <= 256, "large blocks keep scope work bounded");
+    for (int i = 0; i < monoCount; ++i) check(frame[static_cast<size_t>(i)].left == frame[static_cast<size_t>(i)].right, "mono produces a centered scope");
+    mono.removeScopeViewer();
+
+    ConsoleLinkAudioProcessor concurrent; cleanBuss(concurrent); concurrent.prepareToPlay(48000, 256); concurrent.addScopeViewer();
+    std::atomic<bool> done { false }; bool valid = true;
+    std::thread producer([&] {
+        juce::AudioBuffer<float> audio(2, 256);
+        for (int block = 0; block < 2000; ++block)
+        {
+            for (int n = 0; n < 256; ++n) { audio.setSample(0, n, 0.1f); audio.setSample(1, n, (block & 1) != 0 ? 0.05f : -0.05f); }
+            run(concurrent, audio);
+        }
+        done.store(true, std::memory_order_release);
+    });
+    while (!done.load(std::memory_order_acquire))
+    {
+        const int n = concurrent.readScopeFrame(frame); valid = valid && n >= 0 && n <= 256;
+        for (int i = 0; i < n; ++i)
+            valid = valid && std::abs(frame[static_cast<size_t>(i)].left - 0.1f) < 1e-7f && std::abs(std::abs(frame[static_cast<size_t>(i)].right) - 0.05f) < 1e-7f;
+    }
+    producer.join(); concurrent.removeScopeViewer(); check(valid, "concurrent audio/UI scope exchange stays finite and bounded");
+}
+juce::Component* findScopeComponent(juce::Component& root)
+{
+    if (root.getComponentID() == "stereoScope") return &root;
+    for (int i = 0; i < root.getNumChildComponents(); ++i)
+        if (auto* found = findScopeComponent(*root.getChildComponent(i))) return found;
+    return nullptr;
+}
+void scopeAudioBenchmark()
+{
+    std::cout << "pass,bypassed,scope_active,callback_seconds,virtual_seconds,one_core_budget_percent\n";
+    double sink = 0;
+    for (int pass = 0; pass < 5; ++pass) for (bool bypassed : {false, true}) for (int order = 0; order < 2; ++order)
+    {
+        const bool active = ((pass + order) & 1) != 0;
+        ConsoleLinkAudioProcessor master, p; set(master, "mode", 1); set(master, "vcaGroup", 1);
+        set(p, "channelId", 1); set(p, "vcaGroup", 1); set(p, "bypassAll", bypassed ? 1.0f : 0.0f); p.prepareToPlay(48000, 256);
+        if (active) p.addScopeViewer();
+        juce::AudioBuffer<float> audio(2, 256), source(2, 256); ConsoleLinkAudioProcessor::ScopeFrame frame;
+        for (int n = 0; n < 256; ++n) { source.setSample(0, n, 0.1f * static_cast<float>(std::sin(0.13 * n))); source.setSample(1, n, 0.08f * static_cast<float>(std::sin(0.21 * n))); }
+        for (int block = 0; block < 100; ++block) { audio.copyFrom(0, 0, source, 0, 0, 256); audio.copyFrom(1, 0, source, 1, 0, 256); run(p, audio); (void) p.readScopeFrame(frame); }
+        double seconds = 0; int audioSamples = 0, nextUi = 1600;
+        for (int block = 0; block < 6000; ++block)
+        {
+            audio.copyFrom(0, 0, source, 0, 0, 256); audio.copyFrom(1, 0, source, 1, 0, 256);
+            const auto start = std::chrono::steady_clock::now(); run(p, audio);
+            seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+            audioSamples += 256;
+            if (audioSamples >= nextUi)
+            {
+                const int points = p.readScopeFrame(frame);
+                for (int i = 0; i < points; ++i) sink += std::abs(frame[static_cast<size_t>(i)].left) + std::abs(frame[static_cast<size_t>(i)].right);
+                nextUi += 1600;
+            }
+        }
+        if (active) p.removeScopeViewer();
+        std::cout << std::setprecision(10) << pass << ',' << bypassed << ',' << active << ',' << seconds << ",32," << seconds / 32 * 100 << '\n';
+    }
+    check(std::isfinite(sink), "benchmark finite");
+}
+void scopeUiBenchmark()
+{
+    std::cout << "pass,scope_active,scale,frames,paint_seconds,ms_per_frame,one_core_budget_percent_at_30fps,trace_pixels\n";
+    for (int pass = 0; pass < 3; ++pass) for (double scale : {1.0, 2.0}) for (bool active : {false, true})
+    {
+        ConsoleLinkAudioProcessor p; p.prepareToPlay(48000, 256);
+        std::unique_ptr<juce::AudioProcessorEditor> editor(p.createEditor()); auto* scope = findScopeComponent(*editor);
+        check(scope != nullptr, "scope component found");
+        if (active) p.addScopeViewer();
+        juce::Image image(juce::Image::ARGB, juce::roundToInt(scope->getWidth() * scale), juce::roundToInt(scope->getHeight() * scale), true, juce::SoftwareImageType());
+        juce::AudioBuffer<float> audio(2, 256); int sample = 0; double seconds = 0;
+        for (int frame = 0; frame < 250; ++frame)
+        {
+            for (int block = 0; block < 6; ++block)
+            {
+                for (int n = 0; n < 256; ++n, ++sample) { audio.setSample(0, n, 0.1f * static_cast<float>(std::sin(0.13 * sample))); audio.setSample(1, n, 0.08f * static_cast<float>(std::sin(0.21 * sample))); }
+                run(p, audio);
+            }
+            image.clear(image.getBounds(), juce::Colours::transparentBlack);
+            juce::Graphics g(image); g.addTransform(juce::AffineTransform::scale(static_cast<float>(scale)));
+            const auto start = std::chrono::steady_clock::now(); scope->paintEntireComponent(g, true);
+            seconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        }
+        if (active) p.removeScopeViewer();
+        int tracePixels = 0;
+        for (int y = 0; y < image.getHeight(); ++y) for (int x = 0; x < image.getWidth(); ++x)
+        {
+            const auto pixel = image.getPixelAt(x, y);
+            if (pixel.getRed() > 70 && static_cast<int>(pixel.getRed()) - pixel.getBlue() > 35) ++tracePixels;
+        }
+        if (active) check(tracePixels > 0, "scope renders actual signal points");
+        std::cout << std::setprecision(10) << pass << ',' << active << ',' << scale << ",250," << seconds << ',' << seconds / 250 * 1000 << ',' << seconds / 250 * 30 * 100 << ',' << tracePixels << '\n';
+    }
 }
 void stereoMeterAndResampling()
 {
@@ -536,13 +715,15 @@ void linkedNativeHeat()
         }
 }
 }
-int main()
+int main(int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
     try
     {
-        registration(); stateAndFirstSample(); dspAndRamps(); frequencyAndMeter(); trimAndBypassRamps(); individualChannelBypass(); outputTrimPlacementAndMetering(); ratesAndThreads(); stereoMeterAndResampling(); groupToleranceSetup(); toleranceABAndLatencyGuard(); stereoWidthAndLevelMatch(); discreteStateRoundTrip(); toleranceZeroClearsFilterMemory(); automaticUniqueIds(); linkedNativeHeat(); fullGroupSetupUndo();
-        std::cout << "PASS: registration/conflicts/cleanup/DAW bypass; restored sample zero; group ownership; 5 ms ramps; deterministic signatures/LR; Delta/Mono; HPF/crosstalk; RMS/CLIP; mono; 4 rates/32 IDs/3 tolerances/variable blocks; concurrent automation; RC shelves without all-pass; removed gain migration\n";
+        if (argc > 1 && juce::String(argv[1]) == "--scope-bench") { scopeAudioBenchmark(); return 0; }
+        if (argc > 1 && juce::String(argv[1]) == "--scope-ui-bench") { scopeUiBenchmark(); return 0; }
+        registration(); stateAndFirstSample(); dspAndRamps(); frequencyAndMeter(); trimAndBypassRamps(); individualChannelBypass(); outputTrimPlacementAndMetering(); sleepingBypassAndWake(); stereoScopeCapture(); ratesAndThreads(); stereoMeterAndResampling(); groupToleranceSetup(); toleranceABAndLatencyGuard(); stereoWidthAndLevelMatch(); discreteStateRoundTrip(); toleranceZeroClearsFilterMemory(); automaticUniqueIds(); linkedNativeHeat(); fullGroupSetupUndo();
+        std::cout << "PASS: registration/conflicts/cleanup/DAW bypass; restored sample zero; group ownership; 5 ms ramps; deterministic signatures/LR; Delta/Mono; HPF/crosstalk; RMS/CLIP; mono; 4 rates/32 IDs/3 tolerances/variable blocks; concurrent automation; RC shelves without all-pass; scope post-fader/closed capture/concurrent FIFO; sleeping bypass/wake/PDC; removed gain migration\n";
         return 0;
     }
     catch (const std::exception& e) { std::cerr << "FAIL: " << e.what() << '\n'; return 1; }

@@ -50,6 +50,28 @@ private:
         uint64_t sequence = 0;
         uint32_t lastAudio = juce::Time::getMillisecondCounter();
     } outputMeter;
+    class StereoScope final : public juce::Component, public juce::SettableTooltipClient
+    {
+    public:
+        explicit StereoScope(ConsoleLinkAudioProcessor& p) : processor(p) { setOpaque(true); trace.preallocateSpace(128 * 6); }
+        ~StereoScope() override { setCaptureActive(false); }
+        void paint(juce::Graphics&) override;
+        void resized() override;
+        void setCaptureActive(bool active)
+        {
+            if (active == capturing) return;
+            capturing = active;
+            if (active) processor.addScopeViewer(); else processor.removeScopeViewer();
+        }
+    private:
+        ConsoleLinkAudioProcessor& processor;
+        ConsoleLinkAudioProcessor::ScopeFrame frame {};
+        juce::Image grid;
+        juce::Path trace;
+        float envelope = 0.001f, opacity = 0;
+        uint32_t lastFrame = 0;
+        bool capturing = false;
+    } stereoScope;
     void timerCallback() override;
     void updateMode();
     void showSetupMenu();
@@ -61,6 +83,7 @@ private:
     juce::ToggleButton heatBypass { "HEAT BYPASS" }, heatExclude { "HEAT BYPASS" };
     juce::ToggleButton bypassAll { "BYPASS ALL" }, lrLink { "L/R LINK" }, phase { juce::String::charToString(0x00d8) };
     juce::ToggleButton delta { juce::String::charToString(0x0394) };
+    juce::ToggleButton follow { "FOLLOW" };
     juce::TextButton randomise { "RND" };
     juce::TooltipWindow tooltips { this, 700 };
     juce::Label modeLabel, idLabel, groupLabel, trimLabel, toleranceLabel, qualityLabel, globalToleranceLabel, effectiveLabel;
@@ -71,7 +94,7 @@ private:
     std::unique_ptr<ComboAttachment> modeAttachment, idAttachment, groupAttachment, qualityAttachment;
     std::unique_ptr<SliderAttachment> trimAttachment, toleranceAttachment, globalToleranceAttachment;
     std::unique_ptr<SliderAttachment> heatDriveAttachment, heatToneAttachment, outputTrimAttachment;
-    std::array<std::unique_ptr<ButtonAttachment>, 6> buttonAttachments;
+    std::array<std::unique_ptr<ButtonAttachment>, 7> buttonAttachments;
     static constexpr int designWidth() noexcept { return 360; }
     static constexpr int designHeight() noexcept { return 714; }
     juce::String lastStatus;

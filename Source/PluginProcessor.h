@@ -85,6 +85,11 @@ public:
     bool hasFreeChannelIds() const noexcept { return !idsFull.load(); }
     juce::String getLinkStatus() const;
     float getStereoCorrelation() const noexcept { return meterCorrelation.load(); }
+    struct ScopePoint { float left = 0, right = 0; };
+    using ScopeFrame = std::array<ScopePoint, 256>;
+    void addScopeViewer() noexcept { scopeViewers.fetch_add(1, std::memory_order_relaxed); }
+    void removeScopeViewer() noexcept { scopeViewers.fetch_sub(1, std::memory_order_relaxed); }
+    int readScopeFrame(ScopeFrame&) noexcept; // UI consumer; never called by the audio callback.
     uint64_t getMeterSequence() const noexcept { return meterSequence.load(); }
     uint32_t getMeterIdleThresholdMs() const noexcept { return static_cast<uint32_t>(juce::jmax(250.0f, maximumBlockMs.load() * 3)); }
     bool isTransportRunning() const noexcept { return transportRunning.load(); }
@@ -141,6 +146,9 @@ private:
     void selectVoices(int, bool, float, bool) noexcept;
     void updateTargets(bool initialise) noexcept;
     void updateOutputMeter(const juce::AudioBuffer<float>&, int) noexcept;
+    void captureScope(const juce::AudioBuffer<float>&, int channels, uint32_t timestamp) noexcept;
+    void updateBypassedMeters(const juce::AudioBuffer<float>&, int channels) noexcept;
+    void wakeDsp(bool resampling) noexcept;
     void clearExtraOutputs(juce::AudioBuffer<float>&) const noexcept;
     void updateLatency();
     void configureResampling(bool active) noexcept;
@@ -151,6 +159,8 @@ private:
     std::array<std::array<float, FLResamplingEngine::latency>, 2> dryHistory {};
     int dryPosition = 0;
     bool resamplingWasActive = false;
+    bool dspSleeping = false, bypassMetersDormant = false;
+    int warmupSamples = 0;
     std::atomic<int> editorWidth { 180 };
     std::atomic<float> lockedTolerance { 100 };
     std::atomic<bool> idsFull { false };
@@ -185,5 +195,13 @@ private:
     std::atomic<bool> transportRunning { false };
     std::atomic<uint32_t> acceptedConfig { 0 }, lastAudioTick { 0 };
     std::atomic<float> maximumBlockMs { 0 };
+    // Audio producer / UI consumer. No queue reset while either thread can access it.
+    std::array<ScopePoint, 512> scopeBuffer {};
+    juce::AbstractFifo scopeFifo { 512 };
+    std::atomic<int> scopeViewers { 0 };
+    std::atomic<uint32_t> scopeLastTick { 0 };
+    std::atomic_flag scopeReadGuard = ATOMIC_FLAG_INIT;
+    int scopeBaseStride = 8, scopeCountdown = 0;
+    uint32_t scopeRandom = 0x9e3779b9u;
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(ConsoleLinkAudioProcessor)
 };
