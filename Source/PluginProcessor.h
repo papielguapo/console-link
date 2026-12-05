@@ -72,7 +72,7 @@ public:
     bool hasOutputClipped(int channel = -1) const noexcept;
     void resetOutputClip(int channel = -1) noexcept;
     int getEditorWidth() const noexcept { return editorWidth.load(); }
-    void setEditorWidth(int width) noexcept { editorWidth.store(juce::jlimit(118, 900, width)); }
+    void setEditorWidth(int width) noexcept { editorWidth.store(juce::jlimit(164, 1100, width)); }
     bool hasMasterConflict() const noexcept { return conflict.load(std::memory_order_relaxed); }
     int getLinkedChannelCount() const noexcept;
     void randomiseChannelId();
@@ -95,10 +95,10 @@ public:
 private:
     enum Param { mode, channelId, vcaGroup, localTrim, bypassAll,
                  lrLink, tolerance, phaseInvert, delta, hpf22, slew, crosstalk, mono, resamplingQuality,
-                 globalTolerance, followTolerance, channelLock, toleranceBypass, autoLevel, stereoDifference, heatDrive, heatTone, heatBypass, heatExclude, numParams };
+                 globalTolerance, followTolerance, channelLock, toleranceBypass, autoLevel, stereoDifference, heatDrive, heatTone, heatBypass, heatExclude, postTrim, numParams };
     static constexpr std::array<const char*, numParams> ids { "mode", "channelId", "vcaGroup", "localTrim", "bypassAll", "lrLink", "tolerance", "phaseInvert", "delta",
         "hpf22", "slew", "crosstalk", "mono", "resamplingQuality", "globalTolerance", "followTolerance",
-        "channelLock", "toleranceBypass", "autoLevel", "stereoDifference", "heatDrive", "heatTone", "heatBypass", "heatExclude" };
+        "channelLock", "toleranceBypass", "autoLevel", "stereoDifference", "heatDrive", "heatTone", "heatBypass", "heatExclude", "postTrim" };
     static std::atomic<int> nextChannel;
     static std::atomic<uint64_t> nextInstance;
     const uint64_t instanceToken = nextInstance.fetch_add(1);
@@ -151,7 +151,7 @@ private:
     std::array<std::array<float, FLResamplingEngine::latency>, 2> dryHistory {};
     int dryPosition = 0;
     bool resamplingWasActive = false;
-    std::atomic<int> editorWidth { 130 };
+    std::atomic<int> editorWidth { 180 };
     std::atomic<float> lockedTolerance { 100 };
     std::atomic<bool> idsFull { false };
     std::array<std::atomic<float>, numParams> values {};
@@ -166,7 +166,7 @@ private:
     std::array<Voice, 2> voices, previousVoices;
     std::array<Lane, 2> lanes;
     using Smooth = juce::SmoothedValue<float, juce::ValueSmoothingTypes::Linear>;
-    Smooth trimGain, wetMix, polarity, monoMix, deltaMix, hpfMix, slewMix, crossMix, signatureMix;
+    Smooth trimGain, outputGain, wetMix, polarity, monoMix, deltaMix, hpfMix, slewMix, crossMix, signatureMix;
     Smooth toleranceMix, matchGain, matchMix;
     float hfPole = 0, maxHighStep = 1;
     double preparedSampleRate = 0;

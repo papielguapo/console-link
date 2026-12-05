@@ -1,57 +1,90 @@
 #include "PluginEditor.h"
 #include "PersonalSignature.h"
 using namespace consoleSkin;
+void ConsoleLinkAudioProcessorEditor::OutputLevelMeter::tick()
+{
+    const auto now = juce::Time::getMillisecondCounter();
+    const auto current = processor.getMeterSequence();
+    if (current != sequence)
+    {
+        sequence = current; lastAudio = now;
+        peaks = {processor.getOutputPeakDb(0), processor.getOutputPeakDb(1)};
+    }
+    else if (now - lastAudio > processor.getMeterIdleThresholdMs())
+        for (auto& db : peaks) db = juce::jmax(-60.0f, db - 1.0f);
+    repaint();
+}
+void ConsoleLinkAudioProcessorEditor::OutputLevelMeter::paint(juce::Graphics& g)
+{
+    const float top = 14, bottom = static_cast<float>(getHeight() - 32);
+    const auto pos = [=](float db) { return bottom - juce::jlimit(0.0f, 1.0f, (db + 60) / 66) * (bottom - top); };
+    g.setFont(font(8, true));
+    for (int c = 0; c < 2; ++c)
+    {
+        const float x = 1.0f + static_cast<float>(c) * 8;
+        g.setColour(text); g.drawText(c == 0 ? "L" : "R", static_cast<int>(x) - 1, 0, 8, 11, juce::Justification::centred);
+        g.setColour(juce::Colour(0xff060708)); g.fillRect(x, top, 5.0f, bottom - top);
+        const float stops[] {-60, -18, 0, 6};
+        const juce::Colour colours[] {juce::Colour(0xff79be81), orange, juce::Colour(0xffef6a60)};
+        for (int i = 0; i < 3; ++i)
+        {
+            const float high = juce::jmin(peaks[static_cast<size_t>(c)], stops[i + 1]);
+            if (high > stops[i]) { g.setColour(colours[i]); g.fillRect(x, pos(high), 5.0f, pos(stops[i]) - pos(high)); }
+        }
+    }
+    for (int db : {-60, -48, -36, -24, -12, -6, 0, 6})
+    {
+        g.setColour(db == 0 ? orange : muted);
+        g.drawText((db > 0 ? "+" : "") + juce::String(db), 17, juce::roundToInt(pos(static_cast<float>(db))) - 5, 17, 10, juce::Justification::centredLeft);
+    }
+    g.setColour(orange); g.drawHorizontalLine(juce::roundToInt(pos(0)), 0, 15);
+    g.setColour(muted); g.setFont(font(7, true));
+    const float peak = juce::jmax(peaks[0], peaks[1]);
+    g.setColour(peak > 0 ? juce::Colour(0xffff635b) : text); g.setFont(font(8, true));
+    g.drawText(peak <= -60 ? "-inf" : juce::String(peak, 1), 0, getHeight() - 22, getWidth(), 12, juce::Justification::centred);
+    g.setColour(muted); g.setFont(font(7, true)); g.drawText("dBFS", 0, getHeight() - 10, getWidth(), 8, juce::Justification::centred);
+}
 void ConsoleLinkAudioProcessorEditor::OutputMeter::paint(juce::Graphics& g)
 {
     const auto r = getLocalBounds().toFloat();
     g.setColour(recess); g.fillRoundedRectangle(r, 4);
     g.setColour(edge.withAlpha(0.65f)); g.drawRoundedRectangle(r.reduced(0.5f), 4, 1);
-    const float x = 26, width = r.getWidth() - 99;
+    const float x = 26, width = r.getWidth() - 91;
     const auto pos = [=](float db) { return x + juce::jlimit(0.0f, 1.0f, (db + 60) / 66) * width; };
-    for (int section = 0; section < 2; ++section)
+    g.setColour(muted); g.setFont(font(8, true));
+    g.drawText("RMS / REF -18 dBFS", 5, 2, 170, 11, juce::Justification::centredLeft);
+    for (int c = 0; c < 2; ++c)
     {
-        const int base = section == 0 ? 0 : 33;
-        g.setColour(muted); g.setFont(font(8, true));
-        g.drawText(section == 0 ? "PEAK dBFS" : "RMS / REF -18", 5, base + 1, 150, 10, juce::Justification::centredLeft);
-        for (int c = 0; c < 2; ++c)
+        const float y = static_cast<float>(20 + c * 16);
+        const float db = displayRms[static_cast<size_t>(c)];
+        g.setColour(text); g.setFont(font(10, true));
+        g.drawText(c == 0 ? "L" : "R", 5, static_cast<int>(y) - 4, 14, 12, juce::Justification::centred);
+        g.setColour(juce::Colour(0xff050607)); g.fillRect(x - 1, y - 1, width + 2, 7.0f);
+        const float stops[] {-60, -18, -6, 6};
+        const juce::Colour colours[] {juce::Colour(0xff79be81), orange, juce::Colour(0xffef6a60)};
+        for (int i = 0; i < 3; ++i)
         {
-            const float y = static_cast<float>(base + 14 + c * 12);
-            const float db = (section == 0 ? displayPeak : displayRms)[static_cast<size_t>(c)];
-            g.setColour(text); g.setFont(font(10, true));
-            g.drawText(c == 0 ? "L" : "R", 5, static_cast<int>(y) - 4, 14, 12, juce::Justification::centred);
-            g.setColour(juce::Colour(0xff050607)); g.fillRect(x - 1, y - 1, width + 2, 7.0f);
-            const float stops[] {-60, -18, -6, 6};
-            const juce::Colour colours[] {juce::Colour(0xff79be81), orange, juce::Colour(0xffef6a60)};
-            for (int i = 0; i < 3; ++i)
-            {
-                const float left = pos(stops[i]), right = juce::jmin(pos(db), pos(stops[i + 1]));
-                if (right > left) { g.setColour(colours[i]); g.fillRect(left, y, right - left, 5.0f); }
-            }
-            g.setColour(text.withAlpha(0.5f)); g.fillRect(pos(-18), y - 1, 1.0f, 7.0f);
-            g.setColour(text); g.drawText(db <= -60 ? "-inf" : juce::String(db, 1), getWidth() - 70, static_cast<int>(y) - 4, 44, 13, juce::Justification::centredRight);
-            if (section == 0)
-            {
-                g.setColour(processor.hasOutputClipped(c) ? juce::Colour(0xffff635b) : juce::Colour(0xff452927));
-                g.fillEllipse(r.getRight() - 17, y - 0.5f, 6, 6);
-            }
+            const float left = pos(stops[i]), right = juce::jmin(pos(db), pos(stops[i + 1]));
+            if (right > left) { g.setColour(colours[i]); g.fillRect(left, y, right - left, 5.0f); }
         }
+        g.setColour(text.withAlpha(0.5f)); g.fillRect(pos(-18), y - 1, 1.0f, 7.0f);
+        g.setColour(text); g.drawText(db <= -60 ? "-inf" : juce::String(db, 1), getWidth() - 61, static_cast<int>(y) - 4, 55, 13, juce::Justification::centredRight);
     }
     g.setFont(font(8, true)); g.setColour(muted);
     for (int tick : {-48, -18, -6, 0})
-        g.drawText(juce::String(tick), juce::roundToInt(pos(static_cast<float>(tick))) - 9, 70, 18, 10, juce::Justification::centred);
-    g.drawText("CLIP", getWidth() - 27, 1, 25, 10, juce::Justification::centred);
-    const float cx = 45, cw = r.getWidth() - 91, cy = 91;
+        g.drawText(juce::String(tick), juce::roundToInt(pos(static_cast<float>(tick))) - 9, 47, 18, 10, juce::Justification::centred);
+    const float cx = 45, cw = r.getWidth() - 91, cy = 68;
     const float centre = cx + cw * 0.5f, marker = centre + correlation * cw * 0.5f;
-    g.drawText("CORR", 5, 85, 32, 13, juce::Justification::centredLeft);
+    g.drawText("CORR", 5, 62, 32, 13, juce::Justification::centredLeft);
     g.setColour(juce::Colour(0xff050607)); g.fillRoundedRectangle(cx, cy - 3, cw, 6, 2);
     g.setColour(correlation < 0 ? juce::Colour(0xffdf6c62) : juce::Colour(0xff79be81));
     g.fillRect(juce::jmin(centre, marker), cy - 2, juce::jmax(1.0f, std::abs(marker - centre)), 4.0f);
     g.setColour(text); g.fillRect(marker - 1, cy - 4, 2.0f, 8.0f);
     g.setColour(muted); g.fillRect(centre, cy - 4, 1.0f, 8.0f);
-    g.drawText("-1", static_cast<int>(cx) - 5, 97, 15, 8, juce::Justification::centred);
-    g.drawText("0", static_cast<int>(centre) - 7, 97, 15, 8, juce::Justification::centred);
-    g.drawText("+1", static_cast<int>(cx + cw) - 10, 97, 18, 8, juce::Justification::centred);
-    g.setFont(font(9, true)); g.drawText(juce::String(correlation, 2), getWidth() - 42, 84, 38, 15, juce::Justification::centredRight);
+    g.drawText("-1", static_cast<int>(cx) - 5, 75, 15, 8, juce::Justification::centred);
+    g.drawText("0", static_cast<int>(centre) - 7, 75, 15, 8, juce::Justification::centred);
+    g.drawText("+1", static_cast<int>(cx + cw) - 10, 75, 18, 8, juce::Justification::centred);
+    g.setFont(font(9, true)); g.drawText(juce::String(correlation, 2), getWidth() - 42, 61, 38, 15, juce::Justification::centredRight);
 }
 void ConsoleLinkAudioProcessorEditor::HeatDensityMeter::paint(juce::Graphics& g)
 {
@@ -85,24 +118,17 @@ void ConsoleLinkAudioProcessorEditor::OutputMeter::tick()
     {
         lastSequence = sequence; lastActivity = now;
         displayRms = {processor.getOutputRmsDb(0), processor.getOutputRmsDb(1)};
-        displayPeak = {processor.getOutputPeakDb(0), processor.getOutputPeakDb(1)};
         correlation = processor.getOutputRmsDb() > -60 ? processor.getStereoCorrelation() : 0;
     }
     else if (now - lastActivity > processor.getMeterIdleThresholdMs())
     {
         for (auto& db : displayRms) db = juce::jmax(-60.0f, db - 1.0f);
-        for (auto& db : displayPeak) db = juce::jmax(-60.0f, db - 1.0f);
         correlation *= 0.9f;
     }
     repaint();
 }
-void ConsoleLinkAudioProcessorEditor::OutputMeter::mouseDown(const juce::MouseEvent& event)
-{
-    if (event.position.x >= static_cast<float>(getWidth() - 27)) processor.resetOutputClip(event.position.y < 24 ? 0 : 1);
-    repaint();
-}
 ConsoleLinkAudioProcessorEditor::ConsoleLinkAudioProcessorEditor(ConsoleLinkAudioProcessor& p)
-    : AudioProcessorEditor(&p), meter(p), processor(p)
+    : AudioProcessorEditor(&p), meter(p), outputMeter(p), processor(p)
 {
     const int savedWidth = processor.getEditorWidth();
     setLookAndFeel(&look);
@@ -140,7 +166,7 @@ ConsoleLinkAudioProcessorEditor::ConsoleLinkAudioProcessorEditor(ConsoleLinkAudi
     };
     label(modeLabel, "MODE"); label(idLabel, "CHANNEL ID"); label(groupLabel, "VCA GROUP");
     label(heatDriveLabel, "DRIVE"); label(heatToneLabel, "TONE");
-    label(trimLabel, "TRIM");
+    label(trimLabel, "PREAMP");
     label(toleranceLabel, "TOLERANCE"); label(qualityLabel, "RESAMPLING");
     const std::array<juce::ToggleButton*, 6> buttons { &bypassAll, &lrLink, &phase, &delta, &heatBypass, &heatExclude };
     constexpr std::array<const char*, 6> keys { "bypassAll", "lrLink", "phaseInvert", "delta", "heatBypass", "heatExclude" };
@@ -166,6 +192,17 @@ ConsoleLinkAudioProcessorEditor::ConsoleLinkAudioProcessorEditor(ConsoleLinkAudi
     effectiveLabel.setColour(juce::Label::backgroundColourId, recess); effectiveLabel.setColour(juce::Label::textColourId, orange);
     effectiveLabel.setInterceptsMouseClicks(false, false);
     canvas.addAndMakeVisible(heatMeter);
+    bypassAll.setComponentID("consoleBypass");
+    label(outputTrimLabel, "TRIM"); label(outputMeterLabel, "PEAK");
+    outputTrimLabel.setFont(font(11, true)); outputMeterLabel.setFont(font(9, true));
+    outputTrim.setSliderStyle(juce::Slider::LinearVertical);
+    outputTrim.setTextBoxStyle(juce::Slider::TextBoxBelow, false, 52, 20);
+    outputTrim.setTextValueSuffix(" dB"); outputTrim.setNumDecimalPlacesToDisplay(1);
+    outputTrim.setDoubleClickReturnValue(true, 0.0);
+    outputTrim.setVelocityModeParameters(0.35, 1, 0, true, static_cast<juce::ModifierKeys::Flags>(juce::ModifierKeys::shiftModifier | juce::ModifierKeys::ctrlModifier));
+    outputTrim.setTooltip("Ganancia de salida despues del procesamiento, +/-12 dB. No cambia el empuje hacia HEAT. Doble clic: 0 dB; Shift/Ctrl: ajuste fino.");
+    canvas.addAndMakeVisible(outputTrim); canvas.addAndMakeVisible(outputMeter);
+    outputMeter.setTooltip("Picos de muestra L/R de salida despues de TRIM. Marca 0 dBFS y tramo rojo por encima de 0.");
     heatMeter.setTooltip("Actividad HEAT: residual sin ganancia limpia ni DC, escala logaritmica. Tono/fase tambien pueden contribuir. No es THD.");
     heatExclude.setTooltip("Excluye solo HEAT de esta pista; mantiene VCA, Tolerance y utilidades.");
     heatBypass.setTooltip("Bypass HEAT en todos los Channel del grupo. HEAT es 1x / cero latencia.");
@@ -177,12 +214,13 @@ ConsoleLinkAudioProcessorEditor::ConsoleLinkAudioProcessorEditor(ConsoleLinkAudi
     groupAttachment = std::make_unique<ComboAttachment>(state, "vcaGroup", group);
     qualityAttachment = std::make_unique<ComboAttachment>(state, "resamplingQuality", quality);
     trimAttachment = std::make_unique<SliderAttachment>(state, "localTrim", trim);
+    outputTrimAttachment = std::make_unique<SliderAttachment>(state, "postTrim", outputTrim);
     globalToleranceAttachment = std::make_unique<SliderAttachment>(state, "globalTolerance", globalTolerance);
     toleranceAttachment = std::make_unique<SliderAttachment>(state, "tolerance", tolerance);
     mode.onChange = [this] { updateMode(); }; group.onChange = [this] { repaint(); };
     mode.setTooltip("Channel antes del saturador de pista; Buss al principio del Master.");
     group.setTooltip("Mismo grupo en las pistas y un solo Buss controlador.");
-    trim.setTooltip("Ganancia limpia. Doble clic: 0 dB. Shift/Ctrl: ajuste fino.");
+    trim.setTooltip("PREAMP: ganancia limpia antes de HEAT; aumenta o reduce su empuje. Doble clic: 0 dB; Shift/Ctrl: ajuste fino.");
     tolerance.setTooltip("0-200%: microganancia y dos etapas RC de fase minima, sin all-pass decorrelador. Doble clic: 100%.");
     lrLink.setTooltip("ON: misma firma L/R. OFF: semilla R = ID + 32.");
     phase.setTooltip("Invierte la polaridad con rampa de 5 ms.");
@@ -190,10 +228,10 @@ ConsoleLinkAudioProcessorEditor::ConsoleLinkAudioProcessorEditor(ConsoleLinkAudi
     randomise.setTooltip("Asigna un ID libre en el grupo.");
     globalTolerance.setTooltip("Tolerance global 0-200%. Solo modifica los Channel en FOLLOW no bloqueados. Doble clic: 100%.");
     randomise.setTooltip("Busca un ID diferente y libre dentro del grupo. No cambia si todos estan ocupados.");
-    setResizable(true, true); setResizeLimits(118, 240, 900, 2530);
-    getConstrainer()->setFixedAspectRatio(260.0 / 488.0);
+    setResizable(true, true); setResizeLimits(164, 240, 1100, 2530);
+    getConstrainer()->setFixedAspectRatio(static_cast<double>(designWidth()) / designHeight());
     const int width = savedWidth;
-    setSize(width, juce::roundToInt(static_cast<double>(width) * 488.0 / 260.0));
+    setSize(width, juce::roundToInt(static_cast<double>(width) * static_cast<double>(designHeight()) / designWidth()));
     quality.setTooltip("Tu FL Resampling Quality: Off = 0 muestras; activo = 553 muestras. Cambia Off/On con el transporte parado.");
     updateMode(); timerCallback(); startTimerHz(30);
 }
@@ -211,15 +249,15 @@ void ConsoleLinkAudioProcessorEditor::updateMode()
     visible(!buss, { &channelId, &idLabel, &randomise, &lrLink, &tolerance, &toleranceLabel, &phase, &delta, &heatExclude });
     visible(buss, { &quality, &qualityLabel, &globalTolerance, &globalToleranceLabel, &heatDrive, &heatTone, &heatDriveLabel, &heatToneLabel, &heatBypass });
     bypassAll.setVisible(true);
-    bypassAll.setButtonText(buss ? "BYPASS ALL" : "BYPASS");
+    bypassAll.setButtonText("BYPASS");
     bypassAll.setTooltip(buss ? "A/B de todas las instancias CONSOLE LINK del grupo. No controla otros plugins."
         : "Bypass de esta instancia Channel completa: Tolerance, Trim, HEAT y utilidades. Rampa de 5 ms; no afecta a otras pistas.");
     idLabel.setColour(juce::Label::textColourId, orange);
     const bool conflict = buss && processor.hasMasterConflict();
     bypassAll.setEnabled(!conflict);
     trim.setVisible(!buss); trimLabel.setVisible(!buss);
-    getConstrainer()->setFixedAspectRatio(260.0 / designHeight());
-    setSize(getWidth(), juce::roundToInt(getWidth() * static_cast<double>(designHeight()) / 260));
+    getConstrainer()->setFixedAspectRatio(static_cast<double>(designWidth()) / designHeight());
+    setSize(getWidth(), juce::roundToInt(getWidth() * static_cast<double>(designHeight()) / designWidth()));
     resized(); repaint();
 }
 void ConsoleLinkAudioProcessorEditor::timerCallback()
@@ -244,7 +282,7 @@ void ConsoleLinkAudioProcessorEditor::timerCallback()
     heatMeter.activity = processor.getHeatActivity();
     if (!buss && processor.getOutputRmsDb() <= -60) heatMeter.activity = 0;
     heatMeter.repaint();
-    meter.tick();
+    meter.tick(); outputMeter.tick();
     const auto status = processor.getLinkStatus();
     if (status != lastStatus) { lastStatus = status; repaint(); }
 }
@@ -278,7 +316,7 @@ void ConsoleLinkAudioProcessorEditor::showSetupMenu()
         menu.addItem(2, "Redistribuir IDs (respetar bloqueados)", !processor.hasMasterConflict() && group.getSelectedId() > 1);
         menu.addItem(3, "Deshacer ultimo ajuste de grupo", processor.canUndoGroupSetup());
         const float legacyTrim = processor.apvts.getRawParameterValue("localTrim")->load();
-        if (std::abs(legacyTrim) > 0.01f) menu.addItem(30, "Restablecer Trim heredado (" + juce::String(legacyTrim, 1) + " dB) a 0 dB");
+        if (std::abs(legacyTrim) > 0.01f) menu.addItem(30, "Restablecer Preamp heredado (" + juce::String(legacyTrim, 1) + " dB) a 0 dB");
     }
     menu.addSectionHeader(buss ? "GLOBAL TOLERANCE" : "LOCAL TOLERANCE");
     menu.addItem(10, "0%: sin microtolerancias", buss || !locked);
@@ -298,17 +336,17 @@ void ConsoleLinkAudioProcessorEditor::showSetupMenu()
     }
     else menu.addSectionHeader("CORRELACION L/R: " + juce::String(processor.getStereoCorrelation(), 2));
     juce::PopupMenu zoom;
-    constexpr int widths[] {130, 168, 260, 360, 540};
+    constexpr int widths[] {180, 232, 360, 500, 748};
     for (int i = 0; i < 5; ++i)
-        zoom.addItem(100 + i, juce::String(widths[i]) + " x " + juce::String(juce::roundToInt(widths[i] * static_cast<double>(designHeight()) / 260.0)), true, std::abs(getWidth() - widths[i]) < 3);
+        zoom.addItem(100 + i, juce::String(widths[i]) + " x " + juce::String(juce::roundToInt(widths[i] * static_cast<double>(designHeight()) / designWidth())), true, std::abs(getWidth() - widths[i]) < 3);
     menu.addSeparator(); menu.addSubMenu("Tamano / Zoom", zoom);
     juce::Component::SafePointer<ConsoleLinkAudioProcessorEditor> safe(this);
     menu.showMenuAsync(juce::PopupMenu::Options().withTargetComponent(this).withMousePosition(), [safe](int action) {
         if (safe == nullptr || action == 0) return;
         if (action >= 100 && action <= 104)
         {
-            constexpr int sizes[] {130, 168, 260, 360, 540};
-            safe->setSize(sizes[action - 100], juce::roundToInt(sizes[action - 100] * static_cast<double>(safe->designHeight()) / 260.0));
+            constexpr int sizes[] {180, 232, 360, 500, 748};
+            safe->setSize(sizes[action - 100], juce::roundToInt(sizes[action - 100] * static_cast<double>(safe->designHeight()) / safe->designWidth()));
             return;
         }
         if (action == 1 || action == 2) safe->processor.prepareGroup(action == 1);
@@ -330,13 +368,13 @@ void ConsoleLinkAudioProcessorEditor::showSetupMenu()
 }
 void ConsoleLinkAudioProcessorEditor::paint(juce::Graphics& g)
 {
-    const float factor = static_cast<float>(getWidth()) / 260;
+    const float factor = static_cast<float>(getWidth()) / designWidth();
     g.addTransform(juce::AffineTransform::scale(factor));
     const float height = static_cast<float>(designHeight());
-    metalPanel(g, { 0, 0, 260, height });
-    g.setGradientFill(juce::ColourGradient(juce::Colour(0xffa4a7aa), 0, 0, juce::Colour(0xff36383c), 260, height, false));
-    g.drawRoundedRectangle(2, 2, 256, height - 4, 10, 2);
-    for (const auto& point : { juce::Point<float>(9, 9), {251, 9}, {9, height - 9}, {251, height - 9} })
+    metalPanel(g, { 0, 0, static_cast<float>(designWidth()), height });
+    g.setGradientFill(juce::ColourGradient(juce::Colour(0xffa4a7aa), 0, 0, juce::Colour(0xff36383c), static_cast<float>(designWidth()), height, false));
+    g.drawRoundedRectangle(2, 2, static_cast<float>(designWidth() - 4), height - 4, 10, 2);
+    for (const auto& point : { juce::Point<float>(9, 9), {351, 9}, {9, height - 9}, {351, height - 9} })
         g.drawImage(artwork().getClippedImage({40, 40, 80, 80}), {point.x - 5, point.y - 5, 10, 10});
     g.setColour(juce::Colours::black.withAlpha(0.8f)); g.setFont(font(21, true));
     g.drawText("CONSOLE LINK", 17, 15, 226, 27, juce::Justification::centred);
@@ -366,12 +404,13 @@ void ConsoleLinkAudioProcessorEditor::paint(juce::Graphics& g)
         g.setFont(font(10, true));
         g.drawText("1X NATIVE / 0 LATENCY", 20, 632, 220, 16, juce::Justification::centred);
     }
+    g.setColour(edge.withAlpha(0.45f)); g.drawVerticalLine(258, 16, height - 16);
     sv::drawPersonalSignature(g, {72, height - 24, 116, 15}, text.withAlpha(0.85f));
 }
 void ConsoleLinkAudioProcessorEditor::resized()
 {
-    const float factor = static_cast<float>(getWidth()) / 260;
-    canvas.setBounds(0, 0, 260, designHeight()); canvas.setTransform(juce::AffineTransform::scale(factor));
+    const float factor = static_cast<float>(getWidth()) / designWidth();
+    canvas.setBounds(0, 0, designWidth(), designHeight()); canvas.setTransform(juce::AffineTransform::scale(factor));
     processor.setEditorWidth(getWidth());
     modeLabel.setVisible(false); groupLabel.setVisible(false);
     mode.setBounds(16, 47, 111, 23); group.setBounds(173, 47, 71, 23);
@@ -382,9 +421,11 @@ void ConsoleLinkAudioProcessorEditor::resized()
     tolerance.setBounds(19, 258, 104, 114); trim.setBounds(137, 258, 104, 114);
     phase.setBounds(18, 463, buttonWidth, buttonHeight); delta.setBounds(94, 463, buttonWidth, buttonHeight); heatExclude.setBounds(170, 463, buttonWidth, buttonHeight);
     heatExclude.setButtonText("BYPASS");
-    meter.setBounds(14, 512, 232, 108);
+    meter.setBounds(14, 512, 232, 90);
     effectiveLabel.setBounds(27, 352, 88, 20);
-    bypassAll.setBounds(14, 656, 232, 26);
+    bypassAll.setBounds(276, 78, 64, 64);
+    outputTrimLabel.setBounds(264, 148, 52, 20); outputTrim.setBounds(262, 174, 56, 488);
+    outputMeterLabel.setBounds(320, 148, 34, 20); outputMeter.setBounds(320, 174, 34, 488);
     heatMeter.setBounds(22, 416, 216, 14);
     if (buss)
     {
@@ -394,7 +435,6 @@ void ConsoleLinkAudioProcessorEditor::resized()
         globalToleranceLabel.setBounds(22, 96, 216, 19);
         globalToleranceLabel.setFont(font(12, true));
         globalTolerance.setBounds(78, 118, 104, 114);
-        heatBypass.setBounds(94, 463, buttonWidth, buttonHeight);
-        bypassAll.setBounds(14, 656, 232, 26);
+        heatBypass.setBounds(18, 463, 224, buttonHeight);
     }
 }

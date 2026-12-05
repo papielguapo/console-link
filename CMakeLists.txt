@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(ConsoleLink VERSION 1.4.1 LANGUAGES C CXX)
+project(ConsoleLink VERSION 1.5.0 LANGUAGES C CXX)
 
 set(JUCE_PATH "" CACHE PATH "Optional local JUCE 8 checkout")
 if(JUCE_PATH)

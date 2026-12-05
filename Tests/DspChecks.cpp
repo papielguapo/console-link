@@ -57,7 +57,7 @@ void stateAndFirstSample()
     set(master, "globalTolerance", 41); set(master, "heatDrive", 4);
     juce::MemoryBlock state; master.getStateInformation(state);
     auto xml = juce::AudioProcessor::getXmlFromBinary(state.getData(), static_cast<int>(state.getSize()));
-    check(xml != nullptr && xml->getStringAttribute("version") == "1" && xml->getIntAttribute("soundRevision") == 4, "versioned sound state");
+    check(xml != nullptr && xml->getStringAttribute("version") == "1" && xml->getIntAttribute("soundRevision") == 5, "versioned sound state");
     set(master, "vcaGroup", 0); master.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
     check(channel.getEffectiveTolerance() == 41, "restored master publishes before processing");
     set(master, "bypassAll", 1); channel.prepareToPlay(48000, 512);
@@ -150,7 +150,7 @@ void individualChannelBypass()
     ConsoleLinkAudioProcessor master, channel, peer;
     set(master, "mode", 1); set(master, "vcaGroup", 6); set(master, "heatDrive", 6); set(master, "heatTone", 2);
     set(channel, "vcaGroup", 6); set(peer, "vcaGroup", 6);
-    set(channel, "localTrim", 6); set(channel, "phaseInvert", 1); set(channel, "delta", 1);
+    set(channel, "localTrim", 6); set(channel, "postTrim", 6); set(channel, "phaseInvert", 1); set(channel, "delta", 1);
     channel.prepareToPlay(48000, 512); peer.prepareToPlay(48000, 512);
     juce::AudioBuffer<float> a(2, 512), b(2, 512);
     float dry[2][512]; int sample = 0;
@@ -180,6 +180,57 @@ void individualChannelBypass()
     for (int c = 0; c < 2; ++c) for (int n = 0; n < 512; ++n) check(a.getSample(c, n) == dry[c][n], "saved Channel bypass dry from first sample");
     set(channel, "vcaGroup", 0); channel.prepareToPlay(48000, 512); fill(); run(channel, a);
     for (int c = 0; c < 2; ++c) for (int n = 0; n < 512; ++n) check(a.getSample(c, n) == dry[c][n], "individual bypass works with VCA Off");
+}
+void outputTrimPlacementAndMetering()
+{
+    ConsoleLinkAudioProcessor master, channel, reference;
+    set(master, "mode", 1); set(master, "vcaGroup", 8); set(master, "heatDrive", 10); set(master, "heatTone", 4);
+    for (auto* p : {&channel, &reference}) { set(*p, "vcaGroup", 8); set(*p, "followTolerance", 0); set(*p, "tolerance", 0); }
+    set(channel, "postTrim", 6);
+    channel.prepareToPlay(48000, 512); reference.prepareToPlay(48000, 512);
+    juce::AudioBuffer<float> a(2, 512), b(2, 512); int sample = 0;
+    const auto fill = [&] {
+        for (int n = 0; n < 512; ++n, ++sample) for (int c = 0; c < 2; ++c)
+        {
+            const float x = (c == 0 ? 0.25f : 0.125f) * static_cast<float>(std::sin(juce::MathConstants<double>::twoPi * 1000 * sample / 48000));
+            a.setSample(c, n, x); b.setSample(c, n, x);
+        }
+    };
+    for (int i = 0; i < 100; ++i) { fill(); run(channel, a); run(reference, b); }
+    const float gain = juce::Decibels::decibelsToGain(6.0f);
+    for (int c = 0; c < 2; ++c) for (int n = 0; n < 512; ++n)
+        check(std::abs(a.getSample(c, n) - gain * b.getSample(c, n)) < 3e-7f, "output Trim follows HEAT without changing saturation");
+    for (int c = 0; c < 2; ++c)
+    {
+        check(std::abs(channel.getOutputRmsDb(c) - reference.getOutputRmsDb(c) - 6) < 0.03f, "RMS L/R measured after fader");
+        check(std::abs(channel.getOutputPeakDb(c) - reference.getOutputPeakDb(c) - 6) < 0.01f, "peak L/R measured after fader");
+    }
+    check(std::abs(channel.getStereoCorrelation() - reference.getStereoCorrelation()) < 1e-5f, "common output gain preserves correlation");
+    set(channel, "postTrim", 0); set(channel, "localTrim", 6);
+    for (int i = 0; i < 20; ++i) { fill(); run(channel, a); run(reference, b); }
+    double difference = 0;
+    for (int n = 0; n < 512; ++n) difference += std::abs(a.getSample(0, n) - gain * b.getSample(0, n));
+    check(difference > 1e-5, "Preamp remains before nonlinear HEAT");
+
+    ConsoleLinkAudioProcessor buss; cleanBuss(buss); buss.prepareToPlay(48000, 1024);
+    juce::AudioBuffer<float> audio(2, 1024);
+    const auto constant = [&] { for (int n = 0; n < 1024; ++n) { audio.setSample(0, n, 0.1f); audio.setSample(1, n, 0.1f); } };
+    constant(); run(buss, audio); // Initial block establishes the restored value; subsequent automation ramps.
+    set(buss, "postTrim", 6); constant(); run(buss, audio);
+    check(std::abs(audio.getSample(0, 0) - 0.1f * (1 + (gain - 1) / 864)) < 1e-7f, "output Trim starts 18 ms ramp");
+    check(std::abs(audio.getSample(0, 900) - 0.1f * gain) < 1e-7f, "Buss output Trim settles");
+    set(buss, "delta", 1); constant(); run(buss, audio);
+    check(std::abs(audio.getSample(0, 900) - 0.1f * (gain - 1)) < 1e-7f, "Delta compares final trimmed wet with original dry");
+    set(buss, "delta", 0); set(buss, "postTrim", 12); constant(); run(buss, audio); buss.resetOutputClip();
+    for (int n = 0; n < 1024; ++n) { audio.setSample(0, n, 0.4f); audio.setSample(1, n, 0.1f); }
+    run(buss, audio);
+    check(buss.getOutputPeakDb(0) > 0 && buss.getOutputPeakDb(1) < 0 && buss.hasOutputClipped(0) && !buss.hasOutputClipped(1), "independent post-fader L/R clip detection at 0 dBFS");
+    auto legacy = buss.apvts.copyState(); legacy.removeChild(legacy.getChildWithProperty("id", "postTrim"), nullptr);
+    auto xml = legacy.createXml(); xml->setAttribute("editorWidth", 130);
+    juce::MemoryBlock state; juce::AudioProcessor::copyXmlToBinary(*xml, state);
+    set(buss, "postTrim", 7); buss.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
+    check(buss.apvts.getRawParameterValue("postTrim")->load() == 0, "legacy states load output Trim at unity");
+    check(buss.getEditorWidth() == 180, "legacy zoom preserves original panel scale with new strip");
 }
 void stereoMeterAndResampling()
 {
@@ -489,7 +540,7 @@ int main()
     juce::ScopedJuceInitialiser_GUI gui;
     try
     {
-        registration(); stateAndFirstSample(); dspAndRamps(); frequencyAndMeter(); trimAndBypassRamps(); individualChannelBypass(); ratesAndThreads(); stereoMeterAndResampling(); groupToleranceSetup(); toleranceABAndLatencyGuard(); stereoWidthAndLevelMatch(); discreteStateRoundTrip(); toleranceZeroClearsFilterMemory(); automaticUniqueIds(); linkedNativeHeat(); fullGroupSetupUndo();
+        registration(); stateAndFirstSample(); dspAndRamps(); frequencyAndMeter(); trimAndBypassRamps(); individualChannelBypass(); outputTrimPlacementAndMetering(); ratesAndThreads(); stereoMeterAndResampling(); groupToleranceSetup(); toleranceABAndLatencyGuard(); stereoWidthAndLevelMatch(); discreteStateRoundTrip(); toleranceZeroClearsFilterMemory(); automaticUniqueIds(); linkedNativeHeat(); fullGroupSetupUndo();
         std::cout << "PASS: registration/conflicts/cleanup/DAW bypass; restored sample zero; group ownership; 5 ms ramps; deterministic signatures/LR; Delta/Mono; HPF/crosstalk; RMS/CLIP; mono; 4 rates/32 IDs/3 tolerances/variable blocks; concurrent automation; RC shelves without all-pass; removed gain migration\n";
         return 0;
     }

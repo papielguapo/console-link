@@ -77,10 +77,53 @@ public:
         g.setOpacity(alpha); g.setImageResamplingQuality(juce::Graphics::highResamplingQuality);
         g.drawImage(artwork().getClippedImage({568, 694, 368, 368}), {c.x - radius, c.y - radius, 2 * radius, 2 * radius});
     }
+    void drawLinearSlider(juce::Graphics& g, int x, int y, int width, int height, float position,
+                          float minPosition, float maxPosition, juce::Slider::SliderStyle style, juce::Slider& slider) override
+    {
+        if (style != juce::Slider::LinearVertical)
+        {
+            juce::LookAndFeel_V4::drawLinearSlider(g, x, y, width, height, position, minPosition, maxPosition, style, slider);
+            return;
+        }
+        const float left = static_cast<float>(x), top = static_cast<float>(y), span = static_cast<float>(height);
+        const float centre = left + static_cast<float>(width) * 0.35f;
+        g.setColour(juce::Colours::black.withAlpha(0.8f)); g.fillRoundedRectangle(centre - 3, top, 6, span, 2);
+        g.setColour(edge.withAlpha(0.7f)); g.drawRoundedRectangle(centre - 3.5f, top, 7, span, 2, 0.7f);
+        const auto levelY = [&](double db) { return top + span * static_cast<float>(1 - slider.valueToProportionOfLength(db)); };
+        const float zero = levelY(0);
+        g.setColour(slider.getValue() < 0 ? cyan : orange);
+        g.fillRect(centre - 0.6f, juce::jmin(zero, position), 1.2f, juce::jmax(1.0f, std::abs(position - zero)));
+        g.setFont(font(8, true));
+        for (int tick : {-12, -6, 0, 6, 12})
+        {
+            const float py = levelY(tick);
+            g.setColour(tick == 0 ? orange : muted);
+            g.drawLine(centre + 6, py, centre + 10, py, tick == 0 ? 1.2f : 0.7f);
+            g.drawText((tick > 0 ? "+" : "") + juce::String(tick), juce::roundToInt(centre + 12), juce::roundToInt(py - 5), 19, 10, juce::Justification::centredLeft);
+        }
+        const juce::Rectangle<float> cap(centre - 11, position - 8, 22, 16);
+        g.setColour(juce::Colours::black.withAlpha(0.7f)); g.fillRoundedRectangle(cap.translated(1, 2), 2);
+        g.setGradientFill(juce::ColourGradient(juce::Colour(0xff72777b), cap.getX(), cap.getY(), juce::Colour(0xff292d31), cap.getX(), cap.getBottom(), false));
+        g.fillRoundedRectangle(cap, 2); g.setColour(edge); g.drawRoundedRectangle(cap.reduced(0.5f), 2, 1);
+        g.setColour(text); g.drawLine(cap.getX() + 3, position, cap.getRight() - 3, position, 1.2f);
+    }
     void drawToggleButton(juce::Graphics& g, juce::ToggleButton& button, bool highlighted, bool down) override
     {
         const auto r = button.getLocalBounds().toFloat().reduced(1);
         const bool on = button.getToggleState(); const float alpha = button.isEnabled() ? 1.0f : 0.35f;
+        if (button.getComponentID() == "consoleBypass")
+        {
+            g.setColour(recess); g.fillRoundedRectangle(r, 2);
+            g.setColour(edge.withAlpha(alpha)); g.drawRoundedRectangle(r.reduced(0.5f), 2, 1);
+            const auto face = r.reduced(4).translated(0, down ? 1.0f : 0.0f);
+            g.setGradientFill(juce::ColourGradient(on ? juce::Colour(0xffd69a4a) : juce::Colour(0xff696e72), face.getX(), face.getY(),
+                on ? juce::Colour(0xff8c5c2d) : juce::Colour(0xff383c40), face.getX(), face.getBottom(), false));
+            g.fillRoundedRectangle(face, 1);
+            g.setColour(on ? juce::Colour(0xffffd18a) : muted); g.fillRect(face.getX() + 5, face.getY() + 5, face.getWidth() - 10, 2.0f);
+            g.setColour((on ? recess : text).withAlpha(alpha)); g.setFont(font(10.5f, true));
+            g.drawText(button.getButtonText(), face.withTrimmedTop(7), juce::Justification::centred);
+            return;
+        }
         g.setGradientFill(juce::ColourGradient(juce::Colour(down ? 0xff202023 : 0xff424245), r.getX(), r.getY(), juce::Colour(0xff242426), r.getX(), r.getBottom(), false));
         g.fillRoundedRectangle(r, 4); g.setColour((on ? orange : edge).withAlpha(alpha)); g.drawRoundedRectangle(r, 4, 1);
         g.setColour(recess); g.fillRoundedRectangle(6, r.getCentreY() - 4, 3, 8, 1);

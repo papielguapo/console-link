@@ -41,7 +41,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout ConsoleLinkAudioProcessor::c
     layout.add(std::make_unique<juce::AudioParameterInt>(id("channelId"), "Channel ID", 1, 32, 1));
     layout.add(std::make_unique<juce::AudioParameterChoice>(id("vcaGroup"), "VCA Group", juce::StringArray { "Off", "1", "2", "3", "4", "5", "6", "7", "8" }, 0));
     const auto db = juce::AudioParameterFloatAttributes().withLabel("dB");
-    layout.add(std::make_unique<juce::AudioParameterFloat>(id("localTrim"), "Local Trim", juce::NormalisableRange<float> { -12, 12, 0.1f }, 0.0f, db));
+    layout.add(std::make_unique<juce::AudioParameterFloat>(id("localTrim"), "Preamp", juce::NormalisableRange<float> { -24, 24, 0.1f }, 0.0f, db));
     boolean("bypassAll", "Bypass All", false); boolean("lrLink", "L/R Link", true);
     layout.add(std::make_unique<juce::AudioParameterFloat>(id("tolerance"), "Tolerance", juce::NormalisableRange<float> { 0, 200, 0.1f }, 100.0f,
         juce::AudioParameterFloatAttributes().withLabel("%")));
@@ -58,6 +58,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout ConsoleLinkAudioProcessor::c
     layout.add(std::make_unique<juce::AudioParameterFloat>(id("heatDrive"), "HEAT Drive", juce::NormalisableRange<float> {-10, 10, 0.1f}, 0.0f));
     layout.add(std::make_unique<juce::AudioParameterFloat>(id("heatTone"), "HEAT Tone", juce::NormalisableRange<float> {-10, 10, 0.1f}, 0.0f));
     boolean("heatBypass", "HEAT Group Bypass", false); boolean("heatExclude", "HEAT Channel Bypass", false);
+    layout.add(std::make_unique<juce::AudioParameterFloat>(id("postTrim"), "Output Trim", juce::NormalisableRange<float> { -12, 12, 0.1f }, 0.0f, db));
     return layout;
 }
 ConsoleLinkAudioProcessor::ConsoleLinkAudioProcessor()
@@ -512,6 +513,7 @@ void ConsoleLinkAudioProcessor::updateTargets(bool initialise) noexcept
         if (initialise) smooth.setCurrentAndTargetValue(v); else smooth.setTargetValue(v);
     };
     target(trimGain, juce::Decibels::decibelsToGain(value(localTrim)));
+    target(outputGain, juce::Decibels::decibelsToGain(value(postTrim)));
     target(wetMix, bypass ? 0.0f : 1.0f);
     target(polarity, !isBuss && enabled(phaseInvert) ? -1.0f : 1.0f);
     target(monoMix, isBuss && enabled(mono) ? 1.0f : 0.0f);
@@ -537,7 +539,7 @@ void ConsoleLinkAudioProcessor::prepareToPlay(double sampleRate, int nominalBloc
     // A full-scale HF ramp needs 34.722 microseconds to move one unit (0.6 FS at 48k).
     constexpr double slewTimeUs = 34.7222222222;
     maxHighStep = static_cast<float>(1.0 / (sr * slewTimeUs * 1.0e-6));
-    trimGain.reset(sr, 0.018);
+    trimGain.reset(sr, 0.018); outputGain.reset(sr, 0.018);
     for (auto* s : { &wetMix, &polarity, &monoMix, &deltaMix, &hpfMix, &slewMix, &crossMix, &signatureMix, &toleranceMix, &matchMix }) s->reset(sr, 0.005);
     matchGain.reset(sr, 0.1); matchGain.setCurrentAndTargetValue(1); matchReference = matchProcessed = 0;
     activeMode = effectiveBuss() ? 1 : 0;
@@ -594,19 +596,19 @@ void ConsoleLinkAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, j
     auto* left = buffer.getWritePointer(0);
     auto* right = channels > 1 ? buffer.getWritePointer(1) : nullptr;
     const bool steadyChannel = !isBuss && !wetMix.isSmoothing() && wetMix.getCurrentValue() == 1
-        && !trimGain.isSmoothing() && !polarity.isSmoothing() && !deltaMix.isSmoothing()
+        && !trimGain.isSmoothing() && !outputGain.isSmoothing() && !polarity.isSmoothing() && !deltaMix.isSmoothing()
         && !signatureMix.isSmoothing() && signatureMix.getCurrentValue() == 1
         && !toleranceMix.isSmoothing() && !matchMix.isSmoothing() && matchMix.getCurrentValue() == 0
         && !enabled(autoLevel);
     if (steadyChannel)
     {
-        const float gain = trimGain.getCurrentValue(), sign = polarity.getCurrentValue();
+        const float gain = trimGain.getCurrentValue(), post = outputGain.getCurrentValue(), sign = polarity.getCurrentValue();
         const float tol = toleranceMix.getCurrentValue(), difference = deltaMix.getCurrentValue();
         const auto channelSample = [&](int c, float input) noexcept {
             const float dc = lanes[static_cast<size_t>(c)].dc.tick(input);
             const float wet = voices[static_cast<size_t>(c)].tick(dc);
             const float coloured = dc + tol * (wet - dc);
-            const float processed = heat.tick(c, coloured * gain) * sign - difference * input;
+            const float processed = heat.tick(c, coloured * gain) * sign * post - difference * input;
             return input + (processed - input);
         };
         for (int n = 0; n < buffer.getNumSamples(); ++n)
@@ -628,7 +630,7 @@ void ConsoleLinkAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, j
         const float input[2] { left[n], right != nullptr ? right[n] : left[n] };
         float wet[2] {};
         if (!isBuss) heat.beginSample();
-        const float gain = trimGain.getNextValue();
+        const float gain = trimGain.getNextValue(), post = outputGain.getNextValue();
         const float mix = wetMix.getNextValue(), sign = polarity.getNextValue(), mon = monoMix.getNextValue();
         const float difference = deltaMix.getNextValue(), hp = hpfMix.getNextValue();
         const float sl = slewMix.getNextValue(), cr = crossMix.getNextValue(), sig = signatureMix.getNextValue();
@@ -673,7 +675,7 @@ void ConsoleLinkAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, j
                 referenceEnergy += dry * dry * gain * gain; processedEnergy += wet[c] * wet[c];
                 wet[c] *= 1 + matching * (correction - 1);
             }
-            const float processed = wet[c] - difference * dry;
+            const float processed = wet[c] * post - difference * dry;
             const float output = dry + mix * (processed - dry);
             if (c == 0) left[n] = output; else right[n] = output;
         }
@@ -793,7 +795,7 @@ void ConsoleLinkAudioProcessor::getStateInformation(juce::MemoryBlock& destinati
     state.getChildWithProperty("id", "vcaGroup").setProperty("value", value(vcaGroup), nullptr);
     if (auto xml = state.createXml())
     {
-        xml->setAttribute("version", 1); xml->setAttribute("soundRevision", 4); xml->setAttribute("editorWidth", getEditorWidth()); xml->setAttribute("lockedTolerance", static_cast<double>(lockedTolerance.load())); copyXmlToBinary(*xml, destination);
+        xml->setAttribute("version", 1); xml->setAttribute("soundRevision", 5); xml->setAttribute("editorWidth", getEditorWidth()); xml->setAttribute("editorDesignWidth", 360); xml->setAttribute("lockedTolerance", static_cast<double>(lockedTolerance.load())); copyXmlToBinary(*xml, destination);
     }
 }
 void ConsoleLinkAudioProcessor::setStateInformation(const void* data, int bytes)
@@ -802,7 +804,8 @@ void ConsoleLinkAudioProcessor::setStateInformation(const void* data, int bytes)
         if (xml->hasTagName(apvts.state.getType()))
         {
             restoring.store(true, std::memory_order_release);
-            setEditorWidth(xml->getIntAttribute("editorWidth", 130));
+            const int oldDesign = juce::jmax(1, xml->getIntAttribute("editorDesignWidth", 260));
+            setEditorWidth(juce::roundToInt(xml->getIntAttribute("editorWidth", 130) * 360.0 / oldDesign));
             auto tree = juce::ValueTree::fromXml(*xml);
             for (const char* removed : { "globalDrive", "autoComp", "vcaScale", "heatAutoGain" })
             {

@@ -23,13 +23,11 @@ private:
             setTooltipText(); displayRms = { p.getOutputRmsDb(0), p.getOutputRmsDb(1) };
         }
         void paint(juce::Graphics&) override;
-        void mouseDown(const juce::MouseEvent&) override;
         void tick();
     private:
-        void setTooltipText() { setTitle("Output RMS and clip meter"); setDescription("RMS 300 ms, reference -18 dBFS. Click CLIP to reset."); }
+        void setTooltipText() { setTitle("Output RMS and correlation"); setDescription("Post-fader RMS L/R, reference -18 dBFS, and stereo correlation."); }
         ConsoleLinkAudioProcessor& processor;
         std::array<float, 2> displayRms { -60, -60 };
-        std::array<float, 2> displayPeak { -60, -60 };
         float correlation = 0;
         uint64_t lastSequence = 0;
         uint32_t lastActivity = juce::Time::getMillisecondCounter();
@@ -40,6 +38,18 @@ private:
         void paint(juce::Graphics&) override;
         float activity = 0;
     } heatMeter;
+    class OutputLevelMeter final : public juce::Component, public juce::SettableTooltipClient
+    {
+    public:
+        explicit OutputLevelMeter(ConsoleLinkAudioProcessor& p) : processor(p) {}
+        void paint(juce::Graphics&) override;
+        void tick();
+    private:
+        ConsoleLinkAudioProcessor& processor;
+        std::array<float, 2> peaks { -60, -60 };
+        uint64_t sequence = 0;
+        uint32_t lastAudio = juce::Time::getMillisecondCounter();
+    } outputMeter;
     void timerCallback() override;
     void updateMode();
     void showSetupMenu();
@@ -47,21 +57,22 @@ private:
     void useSoftwareRenderer();
     ConsoleLinkAudioProcessor& processor;
     juce::ComboBox mode, channelId, group, quality;
-    juce::Slider trim, tolerance, globalTolerance, heatDrive, heatTone;
-    juce::ToggleButton heatBypass { "BYPASS" }, heatExclude { "HEAT BYPASS" };
+    juce::Slider trim, tolerance, globalTolerance, heatDrive, heatTone, outputTrim;
+    juce::ToggleButton heatBypass { "HEAT BYPASS" }, heatExclude { "HEAT BYPASS" };
     juce::ToggleButton bypassAll { "BYPASS ALL" }, lrLink { "L/R LINK" }, phase { juce::String::charToString(0x00d8) };
     juce::ToggleButton delta { juce::String::charToString(0x0394) };
     juce::TextButton randomise { "RND" };
     juce::TooltipWindow tooltips { this, 700 };
     juce::Label modeLabel, idLabel, groupLabel, trimLabel, toleranceLabel, qualityLabel, globalToleranceLabel, effectiveLabel;
-    juce::Label heatDriveLabel, heatToneLabel;
+    juce::Label heatDriveLabel, heatToneLabel, outputTrimLabel, outputMeterLabel;
     using ComboAttachment = juce::AudioProcessorValueTreeState::ComboBoxAttachment;
     using SliderAttachment = juce::AudioProcessorValueTreeState::SliderAttachment;
     using ButtonAttachment = juce::AudioProcessorValueTreeState::ButtonAttachment;
     std::unique_ptr<ComboAttachment> modeAttachment, idAttachment, groupAttachment, qualityAttachment;
     std::unique_ptr<SliderAttachment> trimAttachment, toleranceAttachment, globalToleranceAttachment;
-    std::unique_ptr<SliderAttachment> heatDriveAttachment, heatToneAttachment;
+    std::unique_ptr<SliderAttachment> heatDriveAttachment, heatToneAttachment, outputTrimAttachment;
     std::array<std::unique_ptr<ButtonAttachment>, 6> buttonAttachments;
+    static constexpr int designWidth() noexcept { return 360; }
     static constexpr int designHeight() noexcept { return 714; }
     juce::String lastStatus;
     bool buss = false;
