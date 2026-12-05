@@ -1,5 +1,7 @@
 # CONSOLE LINK
 
+[![Windows build and DSP checks](https://github.com/papielguapo/console-link/actions/workflows/build.yml/badge.svg)](https://github.com/papielguapo/console-link/actions/workflows/build.yml)
+
 **Plugin VST3 de papielguapo para controlar una consola de pistas desde el Buss.**
 
 Microvariaciones suaves por canal, HEAT nativo controlado por grupo, bypass individual y medidores estéreo. C++17 · JUCE 8 · CMake · Windows x64.

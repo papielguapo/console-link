@@ -1,6 +1,7 @@
 from pathlib import Path
-import numpy as np
 import sys
+sys.path.insert(0,str(Path('work/audio-measure-env').resolve()))
+import numpy as np
 out=Path(sys.argv[1] if len(sys.argv)>1 else 'work/audit-input');out.mkdir(exist_ok=True)
 rate=48000;n=rate*12;t=np.arange(n)/rate
 rng=np.random.default_rng(20261205)
