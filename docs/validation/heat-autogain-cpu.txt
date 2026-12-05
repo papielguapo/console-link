@@ -1,0 +1,6 @@
+benchmark,0,0,0.0938941
+benchmark,0,1,0.117023
+benchmark,1,0,0.0937554
+benchmark,1,1,0.113346
+benchmark,2,0,0.0883596
+benchmark,2,1,0.118546

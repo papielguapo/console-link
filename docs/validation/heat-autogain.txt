@@ -1,0 +1,3 @@
+Raw HEAT RMS range: -10.9404 to 8.21737 dB
+405 cases; worst settled RMS difference: 0.0169249 dB
+PASS: stereo, silence gate, bypass, zero Drive, block invariance, state and group publication

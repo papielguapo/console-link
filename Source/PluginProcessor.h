@@ -24,7 +24,7 @@ struct GlobalVcaState
     std::atomic<int> activeSlaves[8];
     std::atomic<float> groupTolerance[8];
     std::atomic<float> groupHeatDrive[8], groupHeatTone[8];
-    std::atomic<bool> groupHeatBypass[8];
+    std::atomic<bool> groupHeatBypass[8], groupHeatAutoGain[8];
     std::atomic<bool> groupToleranceBypass[8], groupHostBypassed[8];
     std::array<std::array<std::atomic<int>, 32>, 8> idUsers {};
     // Lifetime-protected registry for explicit UI actions only. Audio never locks it.
@@ -69,6 +69,7 @@ public:
     float getOutputRmsDb(int channel) const noexcept;
     float getOutputPeakDb(int channel) const noexcept;
     float getHeatActivity() const;
+    float getHeatAutoGainDb() const noexcept { return heatGainDb.load(); }
     bool hasOutputClipped(int channel = -1) const noexcept;
     void resetOutputClip(int channel = -1) noexcept;
     int getEditorWidth() const noexcept { return editorWidth.load(); }
@@ -95,10 +96,10 @@ public:
 private:
     enum Param { mode, channelId, vcaGroup, localTrim, bypassAll,
                  lrLink, tolerance, phaseInvert, delta, hpf22, slew, crosstalk, mono, resamplingQuality,
-                 globalTolerance, followTolerance, channelLock, toleranceBypass, autoLevel, stereoDifference, heatDrive, heatTone, heatBypass, heatExclude, numParams };
+                 globalTolerance, followTolerance, channelLock, toleranceBypass, autoLevel, stereoDifference, heatDrive, heatTone, heatBypass, heatExclude, heatAutoGain, numParams };
     static constexpr std::array<const char*, numParams> ids { "mode", "channelId", "vcaGroup", "localTrim", "bypassAll", "lrLink", "tolerance", "phaseInvert", "delta",
         "hpf22", "slew", "crosstalk", "mono", "resamplingQuality", "globalTolerance", "followTolerance",
-        "channelLock", "toleranceBypass", "autoLevel", "stereoDifference", "heatDrive", "heatTone", "heatBypass", "heatExclude" };
+        "channelLock", "toleranceBypass", "autoLevel", "stereoDifference", "heatDrive", "heatTone", "heatBypass", "heatExclude", "heatAutoGain" };
     static std::atomic<int> nextChannel;
     static std::atomic<uint64_t> nextInstance;
     const uint64_t instanceToken = nextInstance.fetch_add(1);
@@ -147,7 +148,7 @@ private:
     float delayDry(int channel, float input) noexcept;
     FLResamplingEngine resampler;
     flheat::NativeHeat heat;
-    std::atomic<float> heatActivity { 0 };
+    std::atomic<float> heatActivity { 0 }, heatGainDb { 0 };
     std::array<std::array<float, FLResamplingEngine::latency>, 2> dryHistory {};
     int dryPosition = 0;
     bool resamplingWasActive = false;

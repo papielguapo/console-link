@@ -85,7 +85,8 @@ public:
         g.fillRoundedRectangle(r, 4); g.setColour((on ? orange : edge).withAlpha(alpha)); g.drawRoundedRectangle(r, 4, 1);
         g.setColour(recess); g.fillRoundedRectangle(6, r.getCentreY() - 4, 3, 8, 1);
         if (on) { g.setColour(orange.withAlpha(alpha)); g.fillRoundedRectangle(6.5f, r.getCentreY() - 3.5f, 2, 7, 1); }
-        g.setColour((on || highlighted ? text : muted).withAlpha(alpha)); g.setFont(font(12, true));
+        g.setColour((on || highlighted ? text : muted).withAlpha(alpha));
+        g.setFont(font(button.getComponentID() == "heatAutoGain" ? 9.5f : 12.0f, true));
         g.drawText(button.getButtonText(), r.withTrimmedLeft(11), juce::Justification::centred);
     }
     void drawButtonText(juce::Graphics& g, juce::TextButton& button, bool, bool) override

@@ -25,6 +25,16 @@ Capturas del editor real con señal de prueba. Mismo tamaño en ambos modos, int
 
 HEAT se procesa en los Channel. Buss publica sus ajustes, sin volver a saturar el Master. Los FL HEAT externos son independientes.
 
+## HEAT Auto Gain · 1.3
+
+**AUTO GAIN**, en Buss, compensa en cada Channel el cambio de RMS causado por HEAT. El indicador `AG ±x.x dB` muestra la corrección realmente aplicada. Trim conserva su valor; la misma ganancia se aplica a L y R. HEAT BYPASS retira también su compensación.
+
+Se mide la energía antes y después de HEAT, descontando DC del detector: `ganancia = sqrt(Eentrada / Esalida)`, equivalente a `10 log10(Eentrada / Esalida)` dB. No hay un único valor de compensación por posición de Drive/Tone: también depende del contenido y nivel de la pista.
+
+Detector de 400 ms, adaptación de ganancia de 350 ms y conmutación de 5 ms, sin lookahead ni latencia adicional. Corrección limitada a ±12 dB y aprendizaje congelado por debajo de −70 dBFS RMS para evitar elevar el ruido durante el silencio. La estimación empieza en unidad y necesita señal para asentarse; no iguala LUFS ni garantiza el mismo volumen percibido para cualquier sonido. No elimina el cambio tonal o los armónicos de HEAT.
+
+Está activado en instancias nuevas. Los estados anteriores sin este parámetro lo recuperan **apagado**, conservando su nivel. Puede automatizarse desde Buss. Las mediciones y sus límites se documentan en [HEAT Auto Gain](docs/HEAT-AUTO-GAIN.md).
+
 ## Revisión de audio 1.2
 
 Se retiraron **Global Drive, Auto-Comp y VCA Scale**, incluidos sus parámetros de automatización. Se eliminó el all-pass independiente por canal.

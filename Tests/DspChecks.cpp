@@ -57,7 +57,7 @@ void stateAndFirstSample()
     set(master, "globalTolerance", 41); set(master, "heatDrive", 4);
     juce::MemoryBlock state; master.getStateInformation(state);
     auto xml = juce::AudioProcessor::getXmlFromBinary(state.getData(), static_cast<int>(state.getSize()));
-    check(xml != nullptr && xml->getStringAttribute("version") == "1" && xml->getIntAttribute("soundRevision") == 2, "versioned sound state");
+    check(xml != nullptr && xml->getStringAttribute("version") == "1" && xml->getIntAttribute("soundRevision") == 3, "versioned sound state");
     set(master, "vcaGroup", 0); master.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
     check(channel.getEffectiveTolerance() == 41, "restored master publishes before processing");
     set(master, "bypassAll", 1); channel.prepareToPlay(48000, 512);
