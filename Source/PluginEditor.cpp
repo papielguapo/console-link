@@ -140,11 +140,10 @@ ConsoleLinkAudioProcessorEditor::ConsoleLinkAudioProcessorEditor(ConsoleLinkAudi
     };
     label(modeLabel, "MODE"); label(idLabel, "CHANNEL ID"); label(groupLabel, "VCA GROUP");
     label(heatDriveLabel, "DRIVE"); label(heatToneLabel, "TONE");
-    heatAutoGain.setComponentID("heatAutoGain");
     label(trimLabel, "TRIM");
     label(toleranceLabel, "TOLERANCE"); label(qualityLabel, "RESAMPLING");
-    const std::array<juce::ToggleButton*, 12> buttons { &bypassAll, &lrLink, &phase, &delta, &hpf, &slew, &cross, &mono, &follow, &heatBypass, &heatExclude, &heatAutoGain };
-    constexpr std::array<const char*, 12> keys { "bypassAll", "lrLink", "phaseInvert", "delta", "hpf22", "slew", "crosstalk", "mono", "followTolerance", "heatBypass", "heatExclude", "heatAutoGain" };
+    const std::array<juce::ToggleButton*, 7> buttons { &bypassAll, &lrLink, &phase, &delta, &follow, &heatBypass, &heatExclude };
+    constexpr std::array<const char*, 7> keys { "bypassAll", "lrLink", "phaseInvert", "delta", "followTolerance", "heatBypass", "heatExclude" };
     for (size_t i = 0; i < buttons.size(); ++i)
     {
         canvas.addAndMakeVisible(buttons[i]); buttonAttachments[i] = std::make_unique<ButtonAttachment>(processor.apvts, keys[i], *buttons[i]);
@@ -167,9 +166,6 @@ ConsoleLinkAudioProcessorEditor::ConsoleLinkAudioProcessorEditor(ConsoleLinkAudi
     effectiveLabel.setColour(juce::Label::backgroundColourId, recess); effectiveLabel.setColour(juce::Label::textColourId, orange);
     effectiveLabel.setInterceptsMouseClicks(false, false);
     canvas.addAndMakeVisible(heatMeter);
-    label(heatGainLabel, "AG 0.0 dB"); heatGainLabel.setFont(font(9, true));
-    heatGainLabel.setTooltip("Compensacion RMS de HEAT, comun para L/R. No modifica Trim ni garantiza igualdad LUFS.");
-    heatAutoGain.setTooltip("Compensa el RMS de HEAT en cada Channel: detector 400 ms, ajuste suave, limite +/-12 dB. No cambia Trim ni el balance L/R.");
     heatMeter.setTooltip("Actividad HEAT: residual sin ganancia limpia ni DC, escala logaritmica. Tono/fase tambien pueden contribuir. No es THD.");
     heatExclude.setTooltip("Excluye solo HEAT de esta pista; mantiene VCA, Tolerance y utilidades.");
     heatBypass.setTooltip("Bypass HEAT en todos los Channel del grupo. HEAT es 1x / cero latencia.");
@@ -214,8 +210,8 @@ void ConsoleLinkAudioProcessorEditor::updateMode()
     const auto visible = [](bool show, std::initializer_list<juce::Component*> components) {
         for (auto* component : components) component->setVisible(show);
     };
-    visible(!buss, { &channelId, &idLabel, &randomise, &lrLink, &tolerance, &toleranceLabel, &phase, &follow, &heatExclude, &heatGainLabel });
-    visible(buss, { &bypassAll, &hpf, &slew, &cross, &mono, &quality, &qualityLabel, &globalTolerance, &globalToleranceLabel, &heatDrive, &heatTone, &heatDriveLabel, &heatToneLabel, &heatBypass, &heatAutoGain });
+    visible(!buss, { &channelId, &idLabel, &randomise, &lrLink, &tolerance, &toleranceLabel, &phase, &follow, &heatExclude });
+    visible(buss, { &bypassAll, &quality, &qualityLabel, &globalTolerance, &globalToleranceLabel, &heatDrive, &heatTone, &heatDriveLabel, &heatToneLabel, &heatBypass });
     idLabel.setColour(juce::Label::textColourId, orange);
     const bool conflict = buss && processor.hasMasterConflict();
     bypassAll.setEnabled(!conflict);
@@ -243,10 +239,6 @@ void ConsoleLinkAudioProcessorEditor::timerCallback()
     globalTolerance.setEnabled(!conflict && group.getSelectedId() > 1);
     heatDrive.setEnabled(!conflict && group.getSelectedId() > 1); heatTone.setEnabled(!conflict && group.getSelectedId() > 1);
     heatBypass.setEnabled(!conflict && group.getSelectedId() > 1);
-    heatAutoGain.setEnabled(!conflict && group.getSelectedId() > 1);
-    const float gainDb = processor.getHeatAutoGainDb();
-    heatGainLabel.setText("AG " + juce::String(gainDb > 0.05f ? "+" : "") + juce::String(gainDb, 1) + " dB", juce::dontSendNotification);
-    heatGainLabel.setColour(juce::Label::textColourId, std::abs(gainDb) > 0.05f ? orange : muted);
     heatMeter.activity = processor.getHeatActivity();
     if (!buss && processor.getOutputRmsDb() <= -60) heatMeter.activity = 0;
     heatMeter.repaint();
@@ -390,19 +382,15 @@ void ConsoleLinkAudioProcessorEditor::resized()
     effectiveLabel.setBounds(27, 352, 88, 20);
     follow.setBounds(14, 656, 232, 26);
     heatMeter.setBounds(22, 416, 216, 14);
-    heatGainLabel.setBounds(158, 394, 80, 16);
     if (buss)
     {
         qualityLabel.setBounds(14, 629, 76, 18); quality.setBounds(92, 626, 152, 24);
-        heatAutoGain.setBounds(170, 256, buttonWidth, buttonHeight);
         heatDriveLabel.setBounds(18, 282, 106, 16); heatToneLabel.setBounds(136, 282, 106, 16);
         heatDrive.setBounds(19, 298, 104, 114); heatTone.setBounds(137, 298, 104, 114);
         globalToleranceLabel.setBounds(22, 96, 216, 19);
         globalToleranceLabel.setFont(font(12, true));
         globalTolerance.setBounds(78, 118, 104, 114);
-        hpf.setBounds(18, 451, buttonWidth, buttonHeight); slew.setBounds(94, 451, buttonWidth, buttonHeight); cross.setBounds(170, 451, buttonWidth, buttonHeight);
-        cross.setButtonText("X-TALK");
-        mono.setBounds(18, 477, buttonWidth, buttonHeight); delta.setBounds(94, 477, buttonWidth, buttonHeight); heatBypass.setBounds(170, 477, buttonWidth, buttonHeight);
+        delta.setBounds(56, 463, buttonWidth, buttonHeight); heatBypass.setBounds(132, 463, buttonWidth, buttonHeight);
         bypassAll.setBounds(14, 656, 232, 26);
     }
 }

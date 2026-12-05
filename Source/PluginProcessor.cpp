@@ -21,7 +21,7 @@ GlobalVcaState::GlobalVcaState() noexcept
 {
     for (int i = 0; i < 8; ++i)
     {
-        groupHeatDrive[i].store(0); groupHeatTone[i].store(0); groupHeatBypass[i].store(true); groupHeatAutoGain[i].store(false);
+        groupHeatDrive[i].store(0); groupHeatTone[i].store(0); groupHeatBypass[i].store(true);
         groupBypass[i].store(false);
         groupMasterId[i].store(0); activeSlaves[i].store(0);
         groupTolerance[i].store(100); groupToleranceBypass[i].store(false); groupHostBypassed[i].store(false);
@@ -58,7 +58,6 @@ juce::AudioProcessorValueTreeState::ParameterLayout ConsoleLinkAudioProcessor::c
     layout.add(std::make_unique<juce::AudioParameterFloat>(id("heatDrive"), "HEAT Drive", juce::NormalisableRange<float> {-10, 10, 0.1f}, 0.0f));
     layout.add(std::make_unique<juce::AudioParameterFloat>(id("heatTone"), "HEAT Tone", juce::NormalisableRange<float> {-10, 10, 0.1f}, 0.0f));
     boolean("heatBypass", "HEAT Group Bypass", false); boolean("heatExclude", "HEAT Channel Bypass", false);
-    boolean("heatAutoGain", "HEAT Auto Gain", true);
     return layout;
 }
 ConsoleLinkAudioProcessor::ConsoleLinkAudioProcessor()
@@ -153,7 +152,7 @@ void ConsoleLinkAudioProcessor::releaseMaster() noexcept
     if (globalVca->groupMasterId[index].load(std::memory_order_acquire) == masterId())
     {
         // Clear while still owning the slot: a new owner cannot be overwritten by cleanup.
-        globalVca->groupHeatDrive[index].store(0); globalVca->groupHeatTone[index].store(0); globalVca->groupHeatBypass[index].store(true); globalVca->groupHeatAutoGain[index].store(false);
+        globalVca->groupHeatDrive[index].store(0); globalVca->groupHeatTone[index].store(0); globalVca->groupHeatBypass[index].store(true);
         globalVca->groupBypass[index].store(false, std::memory_order_release);
         globalVca->groupTolerance[index].store(100); globalVca->groupToleranceBypass[index].store(false); globalVca->groupHostBypassed[index].store(false);
         globalVca->undoOwner[static_cast<size_t>(index)].store(0);
@@ -230,7 +229,6 @@ void ConsoleLinkAudioProcessor::syncVca() noexcept
             // 1 reserves the slot while publishing its first coherent values.
             if (owner.compare_exchange_strong(empty, uintptr_t { 1 }, std::memory_order_acq_rel))
             {
-                globalVca->groupHeatAutoGain[wantedMaster].store(enabled(heatAutoGain));
                 globalVca->groupHeatDrive[wantedMaster].store(value(heatDrive)); globalVca->groupHeatTone[wantedMaster].store(value(heatTone));
                 globalVca->groupHeatBypass[wantedMaster].store(bypassed || enabled(heatBypass) || enabled(bypassAll));
                 globalVca->groupBypass[wantedMaster].store(!bypassed && enabled(bypassAll), std::memory_order_release);
@@ -245,7 +243,6 @@ void ConsoleLinkAudioProcessor::syncVca() noexcept
         }
         if (masterGroup >= 0)
         {
-            globalVca->groupHeatAutoGain[masterGroup].store(enabled(heatAutoGain));
             globalVca->groupHeatDrive[masterGroup].store(value(heatDrive)); globalVca->groupHeatTone[masterGroup].store(value(heatTone));
             globalVca->groupHeatBypass[masterGroup].store(bypassed || enabled(heatBypass) || enabled(bypassAll));
             globalVca->groupBypass[masterGroup].store(!bypassed && enabled(bypassAll), std::memory_order_release);
@@ -526,7 +523,7 @@ void ConsoleLinkAudioProcessor::updateTargets(bool initialise) noexcept
 void ConsoleLinkAudioProcessor::prepareToPlay(double sampleRate, int nominalBlockSize)
 {
     const double sr = juce::jmax(1.0, sampleRate);
-    heat.prepare(sr); heatActivity.store(0); heatGainDb.store(0);
+    heat.prepare(sr); heatActivity.store(0);
     transportRunning.store(false); updateLatency(); maximumBlockMs.store(static_cast<float>(1000.0 * nominalBlockSize / sr));
     if (sr != preparedSampleRate) { preparedSampleRate = sr; makeSignatures(sr); }
     for (auto& lane : lanes)
@@ -591,8 +588,7 @@ void ConsoleLinkAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, j
     const float hDrive = heatLinked ? globalVca->groupHeatDrive[heatGroup].load() : 0;
     const float hTone = heatLinked ? globalVca->groupHeatTone[heatGroup].load() : 0;
     const bool hBypass = !heatLinked || enabled(heatExclude) || globalVca->groupHeatBypass[heatGroup].load();
-    const bool hAutoGain = heatLinked && globalVca->groupHeatAutoGain[heatGroup].load();
-    heat.beginBlock(hDrive, hTone, hBypass, hAutoGain);
+    heat.beginBlock(hDrive, hTone, hBypass);
     auto* left = buffer.getWritePointer(0);
     auto* right = channels > 1 ? buffer.getWritePointer(1) : nullptr;
     const bool steadyChannel = !isBuss && !wetMix.isSmoothing() && wetMix.getCurrentValue() == 1
@@ -692,7 +688,6 @@ void ConsoleLinkAudioProcessor::processBlock(juce::AudioBuffer<float>& buffer, j
     const float activity = isBuss ? 0 : heat.activity();
     const float release = static_cast<float>(std::exp(-buffer.getNumSamples() / (0.25 * juce::jmax(1.0, preparedSampleRate))));
     heatActivity.store(juce::jmax(activity, heatActivity.load() * release));
-    heatGainDb.store(isBuss ? 0 : heat.autoGainDb());
     updateOutputMeter(buffer, channels);
 }
 void ConsoleLinkAudioProcessor::processBlockBypassed(juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
@@ -701,7 +696,7 @@ void ConsoleLinkAudioProcessor::processBlockBypassed(juce::AudioBuffer<float>& b
     bool playing = false;
     if (auto* playhead = getPlayHead()) if (auto position = playhead->getPosition()) playing = position->getIsPlaying();
     transportRunning.store(playing); updateLatency();
-    heatActivity.store(0); heatGainDb.store(0);
+    heatActivity.store(0);
     hostBypassed.store(true, std::memory_order_release); syncVca(); clearExtraOutputs(buffer);
     const int channels = juce::jmin(2, juce::jmin(getTotalNumInputChannels(), buffer.getNumChannels()));
     const int quality = getEffectiveQuality();
@@ -796,7 +791,7 @@ void ConsoleLinkAudioProcessor::getStateInformation(juce::MemoryBlock& destinati
     state.getChildWithProperty("id", "vcaGroup").setProperty("value", value(vcaGroup), nullptr);
     if (auto xml = state.createXml())
     {
-        xml->setAttribute("version", 1); xml->setAttribute("soundRevision", 3); xml->setAttribute("editorWidth", getEditorWidth()); xml->setAttribute("lockedTolerance", static_cast<double>(lockedTolerance.load())); copyXmlToBinary(*xml, destination);
+        xml->setAttribute("version", 1); xml->setAttribute("soundRevision", 4); xml->setAttribute("editorWidth", getEditorWidth()); xml->setAttribute("lockedTolerance", static_cast<double>(lockedTolerance.load())); copyXmlToBinary(*xml, destination);
     }
 }
 void ConsoleLinkAudioProcessor::setStateInformation(const void* data, int bytes)
@@ -807,16 +802,7 @@ void ConsoleLinkAudioProcessor::setStateInformation(const void* data, int bytes)
             restoring.store(true, std::memory_order_release);
             setEditorWidth(xml->getIntAttribute("editorWidth", 130));
             auto tree = juce::ValueTree::fromXml(*xml);
-            // Insert a real state child: replaceState would otherwise recreate the new
-            // parameter with its factory default and change an old session's level.
-            if (!tree.getChildWithProperty("id", "heatAutoGain").isValid())
-            {
-                juce::ValueTree legacyAutoGain("PARAM");
-                legacyAutoGain.setProperty("id", "heatAutoGain", nullptr);
-                legacyAutoGain.setProperty("value", 0.0f, nullptr);
-                tree.appendChild(legacyAutoGain, nullptr);
-            }
-            for (const char* removed : { "globalDrive", "autoComp", "vcaScale" })
+            for (const char* removed : { "globalDrive", "autoComp", "vcaScale", "heatAutoGain" })
             {
                 const auto child = tree.getChildWithProperty("id", removed);
                 if (child.isValid()) tree.removeChild(child, nullptr);
@@ -827,7 +813,7 @@ void ConsoleLinkAudioProcessor::setStateInformation(const void* data, int bytes)
                 if (!tree.getChildWithProperty("id", ids[i]).isValid())
                 {
                     auto* parameter = apvts.getParameter(ids[i]);
-                    parameter->setValueNotifyingHost((i == followTolerance || i == heatAutoGain) ? 0.0f : parameter->getDefaultValue());
+                    parameter->setValueNotifyingHost(i == followTolerance ? 0.0f : parameter->getDefaultValue());
                 }
             apvts.replaceState(tree);
             for (size_t i = 0; i < ids.size(); ++i) values[i].store(apvts.getRawParameterValue(ids[i])->load(), std::memory_order_relaxed);

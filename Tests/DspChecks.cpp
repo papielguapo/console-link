@@ -57,18 +57,18 @@ void stateAndFirstSample()
     set(master, "globalTolerance", 41); set(master, "heatDrive", 4);
     juce::MemoryBlock state; master.getStateInformation(state);
     auto xml = juce::AudioProcessor::getXmlFromBinary(state.getData(), static_cast<int>(state.getSize()));
-    check(xml != nullptr && xml->getStringAttribute("version") == "1" && xml->getIntAttribute("soundRevision") == 3, "versioned sound state");
+    check(xml != nullptr && xml->getStringAttribute("version") == "1" && xml->getIntAttribute("soundRevision") == 4, "versioned sound state");
     set(master, "vcaGroup", 0); master.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
     check(channel.getEffectiveTolerance() == 41, "restored master publishes before processing");
     set(master, "bypassAll", 1); channel.prepareToPlay(48000, 512);
     juce::AudioBuffer<float> audio(2, 512); impulse(audio); run(channel, audio);
     check(audio.getSample(0, 0) == 0.01f && audio.getSample(0, 1) == 0, "restored group bypass is dry from sample zero");
     // Explicit migration of removed global gain parameters.
-    for (const char* id : {"globalDrive", "autoComp", "vcaScale"})
+    for (const char* id : {"globalDrive", "autoComp", "vcaScale", "heatAutoGain"})
     { auto* child = xml->createNewChildElement("PARAM"); child->setAttribute("id", id); child->setAttribute("value", 6); }
     juce::AudioProcessor::copyXmlToBinary(*xml, state);
     master.setStateInformation(state.getData(), static_cast<int>(state.getSize()));
-    for (const char* id : {"globalDrive", "autoComp", "vcaScale"})
+    for (const char* id : {"globalDrive", "autoComp", "vcaScale", "heatAutoGain"})
         check(master.apvts.getParameter(id) == nullptr && !master.apvts.state.getChildWithProperty("id", id).isValid(), "removed drive state not retained or applied");
 }
 void dspAndRamps()

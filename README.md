@@ -16,7 +16,7 @@ Capturas del editor real con señal de prueba. Mismo tamaño en ambos modos, int
 ## Qué hace
 
 - **Channel:** ID determinista, Tolerance, Trim, L/R LINK, polaridad, Delta y bypass exclusivo de HEAT.
-- **Buss:** Tolerance y HEAT Drive/Tone para las pistas del grupo; HPF 22 Hz, Slew, X-Talk, Mono y Delta opcionales.
+- **Buss:** Tolerance y HEAT Drive/Tone para las pistas del grupo; fila centrada Delta y HEAT Bypass.
 - **Enlace:** ocho grupos independientes, un Buss propietario por grupo y hasta 32 Channel con IDs exclusivos. Al duplicar se busca un ID libre; un grupo lleno deja la instancia adicional en Off.
 - **FOLLOW:** sigue Tolerance del Buss y oscurece el knob local, conservando el valor efectivo visible. Sin Buss vuelve al ajuste local.
 - **HEAT BYPASS:** excluye una pista de HEAT. BYPASS ALL actúa sobre CONSOLE LINK en todo el grupo; no controla otros plugins.
@@ -25,15 +25,13 @@ Capturas del editor real con señal de prueba. Mismo tamaño en ambos modos, int
 
 HEAT se procesa en los Channel. Buss publica sus ajustes, sin volver a saturar el Master. Los FL HEAT externos son independientes.
 
-## HEAT Auto Gain · 1.3
+## Simplificación 1.4
 
-**AUTO GAIN**, en Buss, compensa en cada Channel el cambio de RMS causado por HEAT. El indicador `AG ±x.x dB` muestra la corrección realmente aplicada. Trim conserva su valor; la misma ganancia se aplica a L y R. HEAT BYPASS retira también su compensación.
+HEAT Auto Gain se ha retirado: no hay detector RMS de compensación, botón AUTO ni lectura AG en Channel. HEAT utiliza su ganancia nativa y Trim continúa antes de HEAT. Los estados antiguos descartan `heatAutoGain`; una sesión que lo tuviera activado puede recuperar otro nivel de salida.
 
-Se mide la energía antes y después de HEAT, descontando DC del detector: `ganancia = sqrt(Eentrada / Esalida)`, equivalente a `10 log10(Eentrada / Esalida)` dB. No hay un único valor de compensación por posición de Drive/Tone: también depende del contenido y nivel de la pista.
+En Buss, la fila de utilidades muestra únicamente **Δ · BYPASS**, centrados y del mismo tamaño. BYPASS sigue afectando a HEAT de los Channel del grupo. Los botones HPF, Slew, Mono y X-Talk se han retirado; sus parámetros se conservan para compatibilidad con estados y automatización anteriores.
 
-Detector de 400 ms, adaptación de ganancia de 350 ms y conmutación de 5 ms, sin lookahead ni latencia adicional. Corrección limitada a ±12 dB y aprendizaje congelado por debajo de −70 dBFS RMS: el detector no sigue aumentando ganancia buscando señal en el silencio. Conserva la última corrección aprendida. La estimación empieza en unidad y necesita señal para asentarse; no iguala LUFS ni garantiza el mismo volumen percibido para cualquier sonido. No elimina el cambio tonal o los armónicos de HEAT.
-
-Está activado en instancias nuevas. Los estados anteriores sin este parámetro lo recuperan **apagado**, conservando su nivel. Puede automatizarse desde Buss. Las mediciones y sus límites se documentan en [HEAT Auto Gain](docs/HEAT-AUTO-GAIN.md).
+Los datos de [Auto Gain 1.3](docs/HEAT-AUTO-GAIN.md) y su [validación](docs/VALIDATION-1.3.md) son históricos y no describen la versión 1.4.
 
 ## Revisión de audio 1.2
 

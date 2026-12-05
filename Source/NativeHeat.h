@@ -31,47 +31,18 @@ public:
         drive.reset(sr, 0.020); tone.reset(sr, 0.020); mix.reset(sr, 0.005);
         drive.setCurrentAndTargetValue(0); tone.setCurrentAndTargetValue(0);
         mix.setCurrentAndTargetValue(0);
-        autoMix.reset(sr, 0.005); autoMix.setCurrentAndTargetValue(0);
-        energyPole = std::exp(-1.0 / (0.400 * sr));
-        gainPole = static_cast<float>(std::exp(-1.0 / (0.350 * sr)));
-        meanStep = 1.0 - std::exp(-juce::MathConstants<double>::twoPi / sr);
-        detectorIn = detectorOut = frameIn = frameOut = 0;
-        inputMean[0] = inputMean[1] = outputMean[0] = outputMean[1] = 0;
-        frameCount = controlCounter = 0;
-        correction = targetCorrection = appliedCorrection = 1;
         for (auto& v : stateZ0) v = 0;
         for (auto& v : stateZ1) v = 0;
     }
-    void beginBlock(float d, float t, bool bypassed, bool autoGain = false) noexcept
+    void beginBlock(float d, float t, bool bypassed) noexcept
     {
         inputEnergy = outputEnergy = crossEnergy = inputSum = outputSum = 0; activitySamples = 0;
         drive.setTargetValue(d); tone.setTargetValue(t);
         mix.setTargetValue(bypassed ? 0.0f : 1.0f);
-        autoRequested = autoGain;
-        // HEAT bypass withdraws the whole compensated branch with mix's single ramp.
-        autoMix.setTargetValue(autoGain && std::abs(d) > 0.0001f ? 1.0f : 0.0f);
         coef = computeOcelotCoefficients(drive.getCurrentValue(), tone.getCurrentValue(), sr, false);
     }
     void beginSample() noexcept
     {
-        // Consume the preceding complete stereo frame, including across block boundaries.
-        // Feed-forward measurement is before compensation; there is no gain feedback loop.
-        if (frameCount > 0)
-        {
-            detectorIn = energyPole * detectorIn + (1 - energyPole) * frameIn / frameCount;
-            detectorOut = energyPole * detectorOut + (1 - energyPole) * frameOut / frameCount;
-            if (++controlCounter == 64)
-            {
-                controlCounter = 0;
-                // Freeze in silence (-70 dBFS RMS); never amplify a vanishing denominator.
-                if (detectorIn > 1.0e-7 && detectorOut > 1.0e-12)
-                    targetCorrection = static_cast<float>(std::sqrt(juce::jlimit(
-                        0.063095734448, 15.8489319246, detectorIn / detectorOut))); // +/-12 dB
-            }
-        }
-        frameIn = frameOut = 0; frameCount = 0;
-        correction = targetCorrection + gainPole * (correction - targetCorrection);
-        appliedCorrection = 1 + autoMix.getNextValue() * (correction - 1);
         if (drive.isSmoothing() || tone.isSmoothing())
             coef = computeOcelotCoefficients(drive.getNextValue(), tone.getNextValue(), sr, false);
         wet = mix.getNextValue();
@@ -79,27 +50,15 @@ public:
     float tick(int channel, float input) noexcept
     {
         if (!std::isfinite(input)) return 0;
-        if (wet == 0) return input;
-        if (coef.bypassFlag != 0) return input + wet * (appliedCorrection - 1) * input;
+        if (wet == 0 || coef.bypassFlag != 0) return input;
         const float output = processOcelotSample(channel, input, coef);
         if (!std::isfinite(output)) { stateZ0[channel] = stateZ1[channel] = 0; return input; }
-        if (autoRequested)
-        {
-            inputMean[channel] += meanStep * (input - inputMean[channel]);
-            outputMean[channel] += meanStep * (output - outputMean[channel]);
-            const double x = input - inputMean[channel], y = output - outputMean[channel];
-            frameIn += x * x; frameOut += y * y; ++frameCount;
-        }
         inputEnergy += static_cast<double>(input) * input;
         const float result = input + wet * (output - input);
         outputEnergy += static_cast<double>(result) * result;
         crossEnergy += static_cast<double>(input) * result;
         inputSum += input; outputSum += result; ++activitySamples;
-        return input + wet * (output * appliedCorrection - input);
-    }
-    float autoGainDb() const noexcept
-    {
-        return juce::Decibels::gainToDecibels(1 + wet * (appliedCorrection - 1));
+        return result;
     }
     float activity() const noexcept
     {
@@ -289,13 +248,6 @@ public:
         return yOut;
     }
 private:
-    // One detector and correction for both lanes preserves the stereo balance.
-    double detectorIn = 0, detectorOut = 0, frameIn = 0, frameOut = 0;
-    double inputMean[2] {}, outputMean[2] {}, energyPole = 0, meanStep = 0;
-    int frameCount = 0, controlCounter = 0;
-    float correction = 1, targetCorrection = 1, appliedCorrection = 1, gainPole = 0;
-    bool autoRequested = false;
-    juce::SmoothedValue<float> autoMix;
     double inputEnergy = 0, outputEnergy = 0, crossEnergy = 0, inputSum = 0, outputSum = 0;
     int activitySamples = 0;
     double sr = 44100;
