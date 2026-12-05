@@ -1,0 +1,20 @@
+/build*/
+/.vs/
+/.vscode/
+/work/
+/Binaries/
+/Previews*/
+/Listening*/
+/Validation/
+*.user
+*.suo
+*.pdb
+*.ilk
+*.obj
+*.lib
+*.exp
+*.zip
+.DS_Store
+
+# Keep only curated, portable evidence in the public repository.
+!/docs/

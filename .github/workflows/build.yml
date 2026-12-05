@@ -1,0 +1,22 @@
+name: Windows VST3 and DSP checks
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Configure JUCE 8
+        run: cmake -S . -B build -A x64 -DCONSOLE_LINK_BUILD_TESTS=ON
+      - name: Build Release
+        run: cmake --build build --config Release --target ConsoleLink_VST3 ConsoleLinkTests --parallel 4
+      - name: DSP regression checks
+        run: ctest --test-dir build -C Release --output-on-failure
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: CONSOLE-LINK-Windows-x64-VST3
+          path: build/ConsoleLink_artefacts/Release/VST3/CONSOLE LINK.vst3
