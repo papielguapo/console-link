@@ -31,7 +31,7 @@ HEAT se procesa en los Channel. Buss publica sus ajustes, sin volver a saturar e
 
 Se mide la energía antes y después de HEAT, descontando DC del detector: `ganancia = sqrt(Eentrada / Esalida)`, equivalente a `10 log10(Eentrada / Esalida)` dB. No hay un único valor de compensación por posición de Drive/Tone: también depende del contenido y nivel de la pista.
 
-Detector de 400 ms, adaptación de ganancia de 350 ms y conmutación de 5 ms, sin lookahead ni latencia adicional. Corrección limitada a ±12 dB y aprendizaje congelado por debajo de −70 dBFS RMS para evitar elevar el ruido durante el silencio. La estimación empieza en unidad y necesita señal para asentarse; no iguala LUFS ni garantiza el mismo volumen percibido para cualquier sonido. No elimina el cambio tonal o los armónicos de HEAT.
+Detector de 400 ms, adaptación de ganancia de 350 ms y conmutación de 5 ms, sin lookahead ni latencia adicional. Corrección limitada a ±12 dB y aprendizaje congelado por debajo de −70 dBFS RMS: el detector no sigue aumentando ganancia buscando señal en el silencio. Conserva la última corrección aprendida. La estimación empieza en unidad y necesita señal para asentarse; no iguala LUFS ni garantiza el mismo volumen percibido para cualquier sonido. No elimina el cambio tonal o los armónicos de HEAT.
 
 Está activado en instancias nuevas. Los estados anteriores sin este parámetro lo recuperan **apagado**, conservando su nivel. Puede automatizarse desde Buss. Las mediciones y sus límites se documentan en [HEAT Auto Gain](docs/HEAT-AUTO-GAIN.md).
 
