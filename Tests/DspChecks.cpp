@@ -217,7 +217,8 @@ void outputTrimPlacementAndMetering()
     const auto constant = [&] { for (int n = 0; n < 1024; ++n) { audio.setSample(0, n, 0.1f); audio.setSample(1, n, 0.1f); } };
     constant(); run(buss, audio); // Initial block establishes the restored value; subsequent automation ramps.
     set(buss, "postTrim", 6); constant(); run(buss, audio);
-    check(std::abs(audio.getSample(0, 0) - 0.1f * (1 + (gain - 1) / 864)) < 1e-7f, "output Trim starts 18 ms ramp");
+    // JUCE floors seconds * sampleRate; floating-point conversion may produce 863 or 864 steps.
+    check(std::abs(audio.getSample(0, 0) - 0.1f * (1 + (gain - 1) / 864)) < 3e-7f, "output Trim starts 18 ms ramp");
     check(std::abs(audio.getSample(0, 900) - 0.1f * gain) < 1e-7f, "Buss output Trim settles");
     set(buss, "delta", 1); constant(); run(buss, audio);
     check(std::abs(audio.getSample(0, 900) - 0.1f * (gain - 1)) < 1e-7f, "Delta compares final trimmed wet with original dry");
